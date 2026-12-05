@@ -1,7 +1,7 @@
 # Relay Pipeline v2 (semver 2.0.3, patch_seq 7) — Spec thiết kế
 
 - **Ngày:** 2026-12-04
-- **Trạng thái:** Đã duyệt hướng 23:31 4/12 — Phương yêu cầu soạn prompt patch + prompt endpoint (xem `relay-v2-prompts.md`).
+- **Trạng thái:** Đã duyệt hướng 23:31 4/12 — Phương yêu cầu soạn prompt patch + prompt endpoint (xem `archive/relay-v2-prompts.md`).
 - **Tác giả thiết kế:** Phương (đề xuất tối 2026-12-04) + Phú (review, chỉnh 5 điểm)
 - **Phạm vi:** chỉ luồng tin nhắn (message) của Relay Gateway 2.0.2. Hàng đợi patch
   (`patches/inbox`, hook `agent-relay-claim-patch` poll 600s) giữ nguyên, không đụng.
@@ -322,7 +322,7 @@ Thiết kế gốc của Phương có bước "sống nhưng không khớp pid �
 
 Phương chốt làm endpoint `POST /functions/v1/report_progress` phía Gemini
 (spec `archive/PROGRESS_STATUS_SPEC.md` ngày 2/12, mở lại sau khi đã bỏ vì sợ delay).
-Prompt gửi Gemini đã soạn trong `relay-v2-prompts.md` (prompt 2): watcher gửi
+Prompt gửi Gemini đã soạn trong `archive/relay-v2-prompts.md` (prompt 2): watcher gửi
 trạng thái runner lên mỗi 10s (kèm `runner_id`, `stage`, `last_heartbeat`,
 danh sách tin đang xử lý); gateway hiển thị đúng trạng thái được báo, KHÔNG
 thả claim ngay khi nhận stuck — chỉ thả claim sau 5 phút không có bất kỳ báo
@@ -416,7 +416,7 @@ nên Phương chỉ thấy kết quả cuối qua submit.
 - Upload file (`upload-file`, `gw://`) và submit: không đổi, chỉ đổi bước dời
   file sau submit (xóa → dời sang `3_responded/`/`4_failed/`).
 - Endpoint `report_progress` làm song song phía gateway theo prompt 2 trong
-  `relay-v2-prompts.md` (không nằm trong patch client này).
+  `archive/relay-v2-prompts.md` (không nằm trong patch client này).
 
 ## 16. Fix 2026-12-05 (bản 2.0.3) — nhịp tim stay-on + lifecycle post
 
