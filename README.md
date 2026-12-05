@@ -13,6 +13,40 @@ keeps the worker awake, recovers stuck work, and reports health.
 **Current version: 2.0.3 / patch_seq 7 / version_seq 7.**
 Local fixes do **not** bump the version (see *Versioning* below).
 
+## Reading flow — deploy in this order
+
+Read in this order. Each step maps to a deployment step; do not jump
+to the code before reading the spec.
+
+1. **README.md** (this file) — overview, layout, and this flow.
+2. **`docs/RELAY_GATEWAY.md`** — canonical spec: connection, bell,
+   claim, upload/download, Ed25519 patch channel, schemas. Understand
+   the protocol first.
+3. **`docs/PIPELINE_V2_SPEC.md`** — v2 design: the five-folder
+   pipeline, runner lifecycle, watcher. Understand how the pipeline
+   works.
+4. **`docs/GUIDE.md`** — operator guide: deployment, hooks, CLI,
+   operations, troubleshooting. Read before deploying.
+5. **`docs/CONNECTOR.md`** — connector reference: Secure Vault token,
+   helper commands. Read when wiring the connector.
+6. **Deploy the helper** (GUIDE §6 + Quickstart below): copy
+   `relay.py` to the live tree and the connector copy, wire the
+   hooks, and set up the 5-minute supervisor cron
+   (`gateway-relay-poll`, "Relay supervisor").
+7. **Deploy the watcher webapp** (separate repo):
+   https://github.com/phuongdev89/muse-webapp-relay-watcher —
+   follow its README, then enable the scheduled task **Relay watcher**
+   (cron id `giam-sat-relay-refresh`, every 5 minutes).
+8. **`docs/RELAY_GATEWAY_PROMPT_rev6.md`** — worker prompt: the
+   phased instructions the worker follows. Read before running the
+   worker.
+9. **Verify**: run the tests (§ Tests below) and send one real message
+   from the dashboard to confirm the full loop.
+
+Installing by a Muse: `docs/prompts/cai-moi-relay-2.0.3.md` (fresh
+install) or `docs/prompts/nang-cap-2.0.2-len-2.0.3.md` (upgrade from
+2.0.2) — reference-only prompts; build your own implementation.
+
 ## Layout
 
 | Path | What it is |

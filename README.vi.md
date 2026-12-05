@@ -13,6 +13,36 @@ việc kẹt và báo cáo sức khỏe.
 **Phiên bản hiện tại: 2.0.3 / patch_seq 7 / version_seq 7.**
 Fix local **không** tăng version (xem *Quy tắc version* bên dưới).
 
+## Luồng đọc — triển khai theo thứ tự này
+
+Đọc theo thứ tự dưới đây. Mỗi bước ứng với một bước triển khai;
+đừng nhảy vào code trước khi đọc spec.
+
+1. **README.vi.md** (file này) — tổng quan, bố cục và luồng đọc này.
+2. **`docs/RELAY_GATEWAY.md`** — spec canonical: kết nối, chuông,
+   claim, upload/download, kênh vá Ed25519, schema. Hiểu giao thức trước.
+3. **`docs/PIPELINE_V2_SPEC.md`** — thiết kế v2: pipeline 5 thư mục,
+   vòng đời runner, watcher. Hiểu pipeline hoạt động thế nào.
+4. **`docs/GUIDE.vi.md`** — hướng dẫn vận hành: triển khai, hook,
+   CLI, vận hành, troubleshooting. Đọc trước khi triển khai.
+5. **`docs/CONNECTOR.md`** — tham chiếu connector: token Secure Vault,
+   lệnh helper. Đọc khi gắn connector.
+6. **Triển khai helper** (GUIDE.vi.md §6 + Cài đặt nhanh bên dưới):
+   copy `relay.py` ra cây live và bản copy connector, gắn các hook,
+   và lập cron supervisor 5 phút (`gateway-relay-poll`, "Relay supervisor").
+7. **Triển khai webapp watcher** (repo riêng):
+   https://github.com/phuongdev89/muse-webapp-relay-watcher —
+   làm theo README của repo đó, rồi bật scheduled task **Relay watcher**
+   (cron id `giam-sat-relay-refresh`, mỗi 5 phút).
+8. **`docs/RELAY_GATEWAY_PROMPT_rev6.md`** — prompt worker: hướng dẫn
+   theo phase mà worker làm theo. Đọc trước khi chạy worker.
+9. **Kiểm chứng**: chạy test (mục Test bên dưới) và gửi 1 tin thật
+   từ dashboard để xác nhận vòng lặp đầy đủ.
+
+Cài đặt bằng Muse: `docs/prompts/cai-moi-relay-2.0.3.md` (cài mới)
+hoặc `docs/prompts/nang-cap-2.0.2-len-2.0.3.md` (nâng cấp từ 2.0.2) —
+prompt tham khảo; tự code riêng.
+
 ## Bố cục
 
 | Đường dẫn | Nội dung |
