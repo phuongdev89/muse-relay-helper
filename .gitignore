@@ -1,0 +1,34 @@
+# Runtime state — never commit. The live relay keeps these under
+# ~/workspace/agent-relay/; this repo holds source only.
+inbox/
+inbox-held/
+processing/
+patches/
+snapshots/
+releases/
+groups/
+work/*
+!work/wait-for-work.sh
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+
+# Logs and local config
+*.log
+.env
+.env.*
+*.pem
+*.key
+id_*
+*credentials*
+*.tmp
+*.bak
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db

@@ -1,0 +1,5 @@
+id: "custom.agent-relay"
+title: "Agent Relay Gateway"
+description: "Use the Muse Relay Gateway (muse-relay.lephuong.org) through its registered API: WebSocket / HTTP claim, submit_result, gateway file upload/download, and the Ed25519 patch channel."
+include_in_prompt: true
+require_auth: true

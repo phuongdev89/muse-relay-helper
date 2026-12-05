@@ -1,0 +1,115 @@
+# Muse Relay Gateway — local helper
+
+Local sidecar for the **Muse Relay Gateway** (`muse-relay.lephuong.org`).
+It bridges the gateway and a local Muse worker: the gateway announces
+new messages over a bell-only WebSocket, this code claims them over
+HTTP, runs them through a five-folder pipeline, and submits results
+back. A set of hooks (claim, stuck-chat, watcher, watchdog, supervisor)
+keeps the worker awake, recovers stuck work, and reports health.
+
+> Vietnamese version: [README.vi.md](README.vi.md) ·
+> Full guide: [docs/GUIDE.md](docs/GUIDE.md) · [docs/GUIDE.vi.md](docs/GUIDE.vi.md)
+
+**Current version: 2.0.3 / patch_seq 7 / version_seq 7.**
+Local fixes do **not** bump the version (see *Versioning* below).
+
+## Layout
+
+| Path | What it is |
+| --- | --- |
+| `relay.py` | The gateway helper: claim/submit, pipeline v2, runner status, heartbeat, recovery, watcher, supervisor-check, self-test |
+| `relay_patch.py` | Ed25519-signed patch engine (verify / snapshot / apply / resume) |
+| `work/wait-for-work.sh` | Stay-on waiter: the on-duty worker's 10-minute wait loop |
+| `config/state.json` | Version, patch sequence, recipient, owner public key (no token — see *Security*) |
+| `config/connector.yaml` | Connector manifest |
+| `docs/` | Spec, worker prompt (rev5), connector notes, cron bodies, archive |
+| `tests/` | Pipeline v2 acceptance tests + stay-on heartbeat tests |
+
+Runtime directories (`inbox/`, `work/` state files, `patches/`,
+`snapshots/`, `releases/`, `groups/`) are **not** in this repo; see
+`.gitignore`. Only `work/wait-for-work.sh` is tracked.
+
+## How a message flows
+
+1. The gateway sends a **bell** (`message_available`) over WebSocket.
+   The bell carries no content — only an id.
+2. The claim hook (`agent-relay-claim`, every 5 s) or the WS listener
+   claims it over HTTP (`claim_message`, 30-minute lease) and writes it
+   to `inbox/1_pending/` with a metadata sidecar.
+3. The worker wakes, creates a runner (`runner-status create`), and
+   collects the whole pending batch into `inbox/2_processing/`.
+4. After each submit the message moves to `inbox/3_responded/` (done)
+   or `inbox/4_failed/` (failed). A message that cannot be recovered
+   goes to `inbox/0_exception/`.
+5. After a batch the worker stays on for 10 minutes
+   (`wait-for-work.sh 600`), then reports and sleeps. It rotates after
+   50 submitted turns.
+
+Full details: [docs/GUIDE.md](docs/GUIDE.md).
+
+## Quickstart
+
+```bash
+git clone git@github.com:phuongdev89/muse-relay-deploy.git
+cd muse-relay-deploy
+# Deploy to the live paths (see docs/GUIDE.md — the live tree lives at
+# ~/workspace/agent-relay and the connector copy at
+# ~/workspace/custom-connectors/custom.agent-relay/bin/relay.py).
+# Wire the hooks (~/hooks/definitions/agent-relay-*.json) and the
+# 5-minute supervisor cron (docs/cron-body.md, docs/watchdog-cron.md).
+```
+
+## Tests
+
+```bash
+python3 relay.py self-test                 # built-in suite (24 cases)
+python3 tests/test-pipeline-v2.py          # pipeline v2 acceptance (11 tests)
+python3 tests/test-wait-heartbeat-20261205.py  # stay-on heartbeat (11 tests)
+```
+
+The wait-heartbeat test is written for the live tree layout; in this
+repo run it with a `HOME` shim so all of its writes land inside the
+repo (see `docs/GUIDE.md` — *Testing*).
+
+## Ghost runners: wedged vs idle phantom
+
+A runner whose agent died mid-work can look alive because its detached
+heartbeat loop keeps `last_heartbeat` fresh. The watcher knows two
+kinds:
+
+- **Wedged** — the runner still holds ≥1 message in `2_processing/`,
+  `processing[]` is empty, and nothing was submitted for >120 s.
+  Its messages are recovered and the runner is retired.
+- **Idle phantom** (fix 2026-12-05, incidents `925a37bc` / `2804c8f4`)
+  — the runner holds **no** message, so the wedged rule cannot see
+  it. It is flagged when it is idle with a fresh heartbeat and no
+  agent is behind it: a non-current runner with no submit for >120 s,
+  or the current runner with no submit for >300 s **and**
+  `worker-alive.txt` stale >60 s **and** no `wait-for-work.sh`
+  running for it. A healthy standby runner (waiter running,
+  `worker-alive.txt` fresh) is never flagged. Detected idle phantoms
+  are retired to `done` by the watcher, which lets the orphan
+  heartbeat loop exit — and the claim hook can wake a fresh runner
+  instead of reporting `runner-on-duty` forever.
+
+## Versioning
+
+- **Local fixes never bump the version.** This tree stays at
+  2.0.3 / seq 7 until a signed patch says otherwise.
+- **Seq 8 is reserved** for the next Gemini-signed patch
+  (Ed25519, verified by `relay_patch.py`).
+
+## Security
+
+- `RELAY_TOKEN` lives in the Secure Vault (connector
+  `custom.agent-relay`). It is **never** in this repo, in a file, in
+  a log, or in memory. `config/state.json` says so in its own note.
+- The owner's Ed25519 public key is in `config/state.json`; patch
+  envelopes are verified against it before anything is applied.
+- Never commit a token, a private key, or a credential. The secret
+  scan in CI (and the pre-commit check below) must stay clean:
+
+```bash
+grep -rniE "RELAY_TOKEN\s*=|-----BEGIN.*PRIVATE KEY-----|ghp_|github_pat_|sk-[A-Za-z0-9]{20,}" \
+  relay.py relay_patch.py docs config tests work
+```

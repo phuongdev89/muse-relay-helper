@@ -1,0 +1,114 @@
+# Muse Relay Gateway — helper phía local
+
+Helper local cho **Muse Relay Gateway** (`muse-relay.lephuong.org`).
+Nó nối gateway với một worker Muse chạy local: gateway báo tin mới
+qua WebSocket chỉ-chuông, code này claim tin qua HTTP, đưa tin qua
+pipeline 5 thư mục rồi submit kết quả về. Một bộ hook (claim,
+stuck-chat, watcher, watchdog, supervisor) giữ worker thức, thu hồi
+việc kẹt và báo cáo sức khỏe.
+
+> Bản tiếng Anh: [README.md](README.md) ·
+> Hướng dẫn đầy đủ: [docs/GUIDE.vi.md](docs/GUIDE.vi.md) · [docs/GUIDE.md](docs/GUIDE.md)
+
+**Phiên bản hiện tại: 2.0.3 / patch_seq 7 / version_seq 7.**
+Fix local **không** tăng version (xem *Quy tắc version* bên dưới).
+
+## Bố cục
+
+| Đường dẫn | Nội dung |
+| --- | --- |
+| `relay.py` | Helper gateway: claim/submit, pipeline v2, trạng thái runner, heartbeat, thu hồi, watcher, supervisor-check, self-test |
+| `relay_patch.py` | Engine patch ký Ed25519 (verify / snapshot / apply / resume) |
+| `work/wait-for-work.sh` | Vòng chờ stay-on: worker đang trực chờ thêm 10 phút |
+| `config/state.json` | Version, patch seq, recipient, public key của owner (không có token — xem *Bảo mật*) |
+| `config/connector.yaml` | Manifest connector |
+| `docs/` | Spec, prompt worker (rev5), ghi chú connector, nội dung cron, archive |
+| `tests/` | Acceptance test pipeline v2 + test heartbeat stay-on |
+
+Các thư mục runtime (`inbox/`, file trạng thái trong `work/`,
+`patches/`, `snapshots/`, `releases/`, `groups/`) **không** nằm trong
+repo này; xem `.gitignore`. Chỉ `work/wait-for-work.sh` được track.
+
+## Một tin đi qua hệ thống như thế nào
+
+1. Gateway gửi **chuông** (`message_available`) qua WebSocket.
+   Chuông không mang nội dung, chỉ có id.
+2. Hook claim (`agent-relay-claim`, mỗi 5 giây) hoặc WS listener
+   claim tin qua HTTP (`claim_message`, lease 30 phút) rồi ghi vào
+   `inbox/1_pending/` kèm file sidecar metadata.
+3. Worker dậy, tạo runner (`runner-status create`), gom toàn bộ
+   chùm đang chờ sang `inbox/2_processing/`.
+4. Sau mỗi lần submit, tin chuyển sang `inbox/3_responded/` (xong)
+   hoặc `inbox/4_failed/` (lỗi). Tin không thu hồi được thì sang
+   `inbox/0_exception/`.
+5. Xong một chùm, worker trực thêm 10 phút
+   (`wait-for-work.sh 600`) rồi báo cáo và ngủ. Đủ 50 lượt submit
+   thì xoay worker mới.
+
+Chi tiết đầy đủ: [docs/GUIDE.vi.md](docs/GUIDE.vi.md).
+
+## Cài đặt nhanh
+
+```bash
+git clone git@github.com:phuongdev89/muse-relay-deploy.git
+cd muse-relay-deploy
+# Deploy lên đường dẫn live (xem docs/GUIDE.vi.md — cây live ở
+# ~/workspace/agent-relay, bản copy connector ở
+# ~/workspace/custom-connectors/custom.agent-relay/bin/relay.py).
+# Gắn các hook (~/hooks/definitions/agent-relay-*.json) và cron
+# supervisor 5 phút (docs/cron-body.md, docs/watchdog-cron.md).
+```
+
+## Test
+
+```bash
+python3 relay.py self-test                 # suite tích hợp (24 case)
+python3 tests/test-pipeline-v2.py          # acceptance pipeline v2 (11 test)
+python3 tests/test-wait-heartbeat-20261205.py  # heartbeat stay-on (11 test)
+```
+
+Test wait-heartbeat viết cho cây live; trong repo này chạy nó với
+shim `HOME` để mọi ghi chép rơi vào trong repo (xem `docs/GUIDE.vi.md`,
+mục *Testing*).
+
+## Runner ma: wedged và idle phantom
+
+Runner mà agent chết giữa chừng có thể trông vẫn sống, vì vòng
+heartbeat tách ra vẫn giữ `last_heartbeat` tươi. Watcher biết 2 loại:
+
+- **Wedged** — runner còn giữ ít nhất 1 tin trong `2_processing/`,
+  `processing[]` trống, và không submit gì quá 120 giây. Tin của nó
+  được thu hồi, runner bị cho về done.
+- **Idle phantom** (fix 2026-12-05, vụ `925a37bc` / `2804c8f4`) —
+  runner **không giữ** tin nào nên luật wedged không nhìn thấy. Nó bị
+  gắn cờ khi đang idle mà nhịp tim tươi nhưng không còn agent đứng
+  sau: runner không phải runner hiện tại mà không submit quá 120 giây,
+  hoặc runner hiện tại mà không submit quá 300 giây **và**
+  `worker-alive.txt` cũ quá 60 giây **và** không còn `wait-for-work.sh`
+  nào chạy cho nó. Runner thật đang trực (waiter đang chạy,
+  `worker-alive.txt` tươi) không bao giờ bị gắn cờ nhầm. Idle phantom
+  bị watcher cho về `done`, vòng heartbeat mồ côi tự thoát, và hook
+  claim có thể gọi runner mới dậy thay vì báo `runner-on-duty` mãi.
+
+## Quy tắc version
+
+- **Fix local không bao giờ tăng version.** Cây này giữ 2.0.3 / seq 7
+  cho tới khi có patch ký nói khác.
+- **Seq 8 để dành** cho patch ký tiếp theo từ Gemini
+  (Ed25519, `relay_patch.py` verify trước khi apply).
+
+## Bảo mật
+
+- `RELAY_TOKEN` nằm trong Secure Vault (connector
+  `custom.agent-relay`). Nó **không bao giờ** nằm trong repo, trong
+  file, trong log hay trong memory. `config/state.json` tự ghi chú
+  điều này.
+- Public key Ed25519 của owner nằm trong `config/state.json`;
+  envelope patch được verify bằng key này trước khi apply.
+- Không bao giờ commit token, private key hay credential. Lệnh quét
+  secret dưới đây phải luôn sạch:
+
+```bash
+grep -rniE "RELAY_TOKEN\s*=|-----BEGIN.*PRIVATE KEY-----|ghp_|github_pat_|sk-[A-Za-z0-9]{20,}" \
+  relay.py relay_patch.py docs config tests work
+```
