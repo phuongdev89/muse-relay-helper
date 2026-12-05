@@ -29,12 +29,16 @@
 
 ## 2 — WEBSOCKET + HTTP FALLBACK
 - WebSocket: GET wss://muse-relay.lephuong.org/functions/v1/ws, headers
-  x-relay-token, X-Relay-Version, X-Patch-Seq đọc từ state tại thời điểm
-  gọi. Chỉ text JSON frames tối đa 1 MiB/frame. Server gửi native WS ping
-  mỗi 30s, giữ pong tự động. Client ping mỗi 60-120s kèm
-  relay_version/patch_seq/status ("Live" khi đang có runner trực,
-  "Sleep" khi không còn runner nào — từ 2026-12-05; server có đọc
-  JSON trong ping hay không là phía server).
+  x-relay-token, X-Relay-Version, X-Patch-Seq, X-Status (Live/Sleep)
+  đọc từ state tại thời điểm gọi. Chỉ text JSON frames tối đa 1 MiB/frame.
+  Server gửi native WS ping mỗi 30s, giữ pong tự động. Client ping mỗi
+  60-120s kèm relay_version/patch_seq/status ("Live" khi đang có runner
+  trực, "Sleep" khi không còn runner nào — từ 2026-12-05; server có đọc
+  JSON trong ping hay không là phía server). Mọi HTTP call có version
+  headers (claim, report_progress, claim_patch, usage) cũng kèm
+  X-Status: Live/Sleep (từ 2026-12-05, sau khi gateway báo không thấy
+  status trong ping) để gateway đọc status từ header nếu không đọc
+  được JSON trong ping.
 - Server đẩy: welcome, message ({message, group?}), patch ({patch,
   blocked_by_migration_seq?}), pong, submit_result_ack,
   submit_patch_result_ack, shutting_down, error. Welcome xong server tự

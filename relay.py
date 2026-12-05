@@ -1578,6 +1578,7 @@ def call(path, payload, with_auth=True, version_headers=False, timeout=30, extra
         state = load_state()
         req.add_header("X-Relay-Version", str(state.get("semver")))
         req.add_header("X-Patch-Seq", str(state.get("patch_seq")))
+        req.add_header("X-Status", _live_status())
     if extra_headers:
         for k, v in extra_headers.items():
             req.add_header(k, v)
@@ -2330,6 +2331,7 @@ def _ws_handshake(with_auth=True):
         "Sec-WebSocket-Version: 13",
         f"X-Relay-Version: {state.get('semver')}",
         f"X-Patch-Seq: {state.get('patch_seq')}",
+        f"X-Status: {_live_status()}",
         f"User-Agent: {USER_AGENT}",
     ]
     if with_auth:
@@ -2441,30 +2443,37 @@ def _ws_on_bell(frame):
         return {"bell": kind, "patch_id": pid, "claimed": (body or {}).get("patch_id")}
     return {"bell": kind, "ignored": "unknown bell type"}
 
+def _live_status():
+    """"Live" while at least one runner is effectively on duty,
+    "Sleep" when none is. From local runner files only
+    (live_runners(): not done, fresh heartbeat, not a
+    wedged/idle-phantom/busy phantom) — NOT from the "sleeping"
+    rule (which also requires no recent wake and a boot-brake
+    window); the status must reflect exactly "is a runner on duty
+    or not". No agent call, no gateway call. If the runner list
+    cannot be read, say "Sleep" rather than asserting a live
+    runner we cannot verify."""
+    try:
+        return "Live" if live_runners() else "Sleep"
+    except Exception:
+        return "Sleep"
+
+
 def _ws_ping_payload():
     """Payload for the WS ping frame (opcode 0x9, every 75s):
-    relay_version/patch_seq plus status: "Live" while at least one
-    runner is effectively on duty, "Sleep" when none is. The status
-    comes from local runner files only (live_runners(): not done,
-    fresh heartbeat, not a wedged/idle-phantom/busy phantom) — NOT
-    from the "sleeping" rule (which also requires no recent wake and
-    a boot-brake window); the ping must reflect exactly "is a runner
-    on duty or not". No agent call, no gateway call; the listener
-    process computes it from disk. This is the channel that tells the
-    gateway we are asleep: report_progress "sleeping" with
-    runner_id=null is rejected 400 invalid_progress, so the ping
-    carries the status instead. Whether the server reads the JSON
-    inside a ping frame is up to the server (Gemini); the ping is
-    otherwise a keepalive. If the runner list cannot be read, say
-    "Sleep" rather than asserting a live runner we cannot verify."""
+    relay_version/patch_seq plus status from _live_status(). This
+    is the channel that tells the gateway we are asleep:
+    report_progress "sleeping" with runner_id=null is rejected
+    400 invalid_progress, so the ping carries the status instead.
+    Whether the server reads the JSON inside a ping frame is up
+    to the server (Gemini); the ping is otherwise a keepalive. The
+    same status also rides the X-Status header on versioned HTTP
+    calls and the WS handshake (2026-12-05), because some servers
+    never surface a ping frame's payload to the app."""
     state = load_state()
-    try:
-        status = "Live" if live_runners() else "Sleep"
-    except Exception:
-        status = "Sleep"
     return {"relay_version": state.get("semver"),
             "patch_seq": state.get("patch_seq"),
-            "status": status}
+            "status": _live_status()}
 
 
 def ws_listen(duration_seconds=0, with_auth=True):

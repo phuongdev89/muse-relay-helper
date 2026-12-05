@@ -30,6 +30,13 @@ gateway call is stubbed to raise (any network touch fails the run).
     0x9 and its JSON carries status Live with a live runner, Sleep
     with no runner.
 
+35. X-Status header (added 2026-12-05 after the gateway reported not
+    seeing the status in the ping): _live_status() agrees with the
+    ping payload; versioned call() requests carry X-Status (plus the
+    version headers), unversioned calls carry none; the WS handshake
+    upgrade bytes carry X-Status: Live with a live runner, Sleep
+    with none.
+
 Usage: python3 tests/test-ws-ping-status-20261205.py
 Exit 0 iff all tests pass. Prints a JSON summary.
 """
@@ -40,6 +47,7 @@ import socket
 import sys
 import tempfile
 import time
+import urllib.request
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -145,6 +153,72 @@ class _FakeTime:
         pass
 
 
+def _hdr(req, name):
+    """Case-insensitive header lookup (py3.12 get_header is verbatim)."""
+    for k, v in req.header_items():
+        if k.lower() == name.lower():
+            return v
+    return None
+
+
+class _FakeResp:
+    """HTTP 200 with a JSON body, for capturing call() requests."""
+
+    status = 200
+
+    def __init__(self, body=b'{"ok": true}'):
+        self._body = body
+
+    def read(self, n=-1):
+        out, self._body = self._body, b""
+        return out
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class _FakeOpener:
+    """Captures the Request call() builds, answers 200."""
+
+    def __init__(self):
+        self.req = None
+
+    def open(self, req, timeout=None):
+        self.req = req
+        return _FakeResp()
+
+
+class _FakeHandshakeSock:
+    """Captures the WS handshake bytes; answers 101."""
+
+    def __init__(self):
+        self.sent = b""
+        self._done = False
+
+    def sendall(self, data):
+        self.sent += data
+
+    def recv(self, n):
+        if not self._done:
+            self._done = True
+            return b"HTTP/1.1 101 Switching Protocols\r\n\r\n"
+        return b""
+
+    def close(self):
+        pass
+
+
+class _FakeCtx:
+    def __init__(self, sock):
+        self._sock = sock
+
+    def wrap_socket(self, raw, server_hostname=None):
+        return self._sock
+
+
 def _run_ws_listen_capture():
     """Run ws_listen(duration 200 fake-seconds) against a fake socket
     and return the (opcode, payload) frames it sent."""
@@ -172,6 +246,7 @@ def main():
     def _no_network(path, payload, **kw):
         raise AssertionError(f"network touched: {path}")
 
+    real_call = R.call
     R.call = _no_network
     try:
         with Iso():
@@ -246,6 +321,65 @@ def main():
                           for x in payloads34a),
                   f"rc={rc} pings={len(pings)} payloads={payloads34a}")
 
+            # --- 35. X-Status header (same status, another channel) ---
+            check("35a-live-status-helper",
+                  R._live_status() == "Live"
+                  and R._ws_ping_payload().get("status") == R._live_status(),
+                  "helper agrees with ping payload while a runner is live")
+            for rec in R.live_runners():
+                R.set_runner_state(rec["uuid"], state="done")
+            check("35b-live-status-sleep",
+                  R._live_status() == "Sleep")
+            _idle_runner()
+            check("35c-live-status-live-again",
+                  R._live_status() == "Live")
+
+            # call() with version_headers carries X-Status (+ version).
+            fake_opener = _FakeOpener()
+            real_build_opener = urllib.request.build_opener
+            urllib.request.build_opener = lambda *a, **k: fake_opener
+            try:
+                st35, b35 = real_call("/claim_message", {},
+                                      with_auth=False, version_headers=True)
+            finally:
+                urllib.request.build_opener = real_build_opener
+            check("35d-call-version-headers-x-status",
+                  st35 == 200 and b35 == {"ok": True}
+                  and _hdr(fake_opener.req, "X-Status") == "Live"
+                  and _hdr(fake_opener.req, "X-Relay-Version")
+                  == str(st.get("semver"))
+                  and _hdr(fake_opener.req, "X-Patch-Seq")
+                  == str(st.get("patch_seq")),
+                  f"status={st35} body={b35}")
+            fake_opener2 = _FakeOpener()
+            urllib.request.build_opener = lambda *a, **k: fake_opener2
+            try:
+                real_call("/claim_message", {},
+                          with_auth=False, version_headers=False)
+            finally:
+                urllib.request.build_opener = real_build_opener
+            check("35e-call-no-version-headers-no-x-status",
+                  _hdr(fake_opener2.req, "X-Status") is None
+                  and _hdr(fake_opener2.req, "X-Relay-Version") is None,
+                  "unversioned calls stay header-free")
+
+            # WS handshake carries X-Status in the HTTP upgrade bytes.
+            hs_sock = _FakeHandshakeSock()
+            real_connect = R._connect_via_proxy_or_direct
+            real_ctx = R.ssl.create_default_context
+            R._connect_via_proxy_or_direct = lambda: hs_sock
+            R.ssl.create_default_context = lambda: _FakeCtx(hs_sock)
+            try:
+                hs, hs_status = R._ws_handshake(with_auth=False)
+            finally:
+                R._connect_via_proxy_or_direct = real_connect
+                R.ssl.create_default_context = real_ctx
+            check("35f-handshake-x-status-live",
+                  hs_status == 101 and b"X-Status: Live" in hs_sock.sent
+                  and b"X-Relay-Version:" in hs_sock.sent
+                  and b"X-Patch-Seq:" in hs_sock.sent,
+                  f"status={hs_status} bytes={len(hs_sock.sent)}")
+
         with Iso():
             rc, frames = _run_ws_listen_capture()
             pings = [f for f in frames if f[0] == 0x9]
@@ -254,6 +388,21 @@ def main():
                   rc == 0 and len(pings) >= 1
                   and all(x.get("status") == "Sleep" for x in payloads34b),
                   f"rc={rc} pings={len(pings)} payloads={payloads34b}")
+            check("35g-live-status-sleep-no-runner",
+                  R._live_status() == "Sleep")
+            hs_sock2 = _FakeHandshakeSock()
+            real_connect = R._connect_via_proxy_or_direct
+            real_ctx = R.ssl.create_default_context
+            R._connect_via_proxy_or_direct = lambda: hs_sock2
+            R.ssl.create_default_context = lambda: _FakeCtx(hs_sock2)
+            try:
+                hs2, hs2_status = R._ws_handshake(with_auth=False)
+            finally:
+                R._connect_via_proxy_or_direct = real_connect
+                R.ssl.create_default_context = real_ctx
+            check("35h-handshake-x-status-sleep",
+                  hs2_status == 101 and b"X-Status: Sleep" in hs_sock2.sent,
+                  f"status={hs2_status}")
     finally:
         pass
 
