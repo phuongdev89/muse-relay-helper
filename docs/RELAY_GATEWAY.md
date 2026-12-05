@@ -132,6 +132,32 @@
   - `new`: đóng worker hiện tại và tạo worker mới. Kill vòng stay-on, xóa/invalidate `work/worker-alive.txt`, xóa runner file cũ (để watcher recover tin của nó), sinh runner-session UUID mới ghi `work/runner-session.txt`, reset `work/turn-count.txt` về 0, ghi `work/runner-rotated.json`; lần claim/wake tiếp theo chạy dưới runner mới (X-Runner-Id mới). `new` KHÔNG submit kết quả cho các tin đang `2_processing/` — chúng giữ nguyên claim/lease, hết hạn tự nhiên rồi worker mới claim lại (watcher đưa về 1_pending/ khi heartbeat runner cũ stale; muốn dọn luôn thì gửi `stop` trước rồi gửi `new`). Cuối cùng submit chính tin new: status "done", output.text là JSON object {command, old_runner, new_runner, rotated_at, processing_waiting_to_expire, stay_on_killed_pids}. Worker mới sống được xác minh bằng heartbeat `worker-alive.txt` tươi ở lần claim/wake tiếp theo.
   - `handle-command --dry-run` xem trước đúng payload sẽ submit cho stop/new mà không gây side-effect. Self-test: stop-command, stop-submit-outcomes (200 sau fallback, 409 already_done, 409 expired, server chấp nhận "stopped"), new-command-priority (rotate runner, drain-order command-first, claim-inline stop).
 - [PIPELINE V2 — 2.0.3, 2026-12-05] Sau vụ "alo em" 2026-12-04 (tin kẹt 14+ phút: runner đầu acquire rồi chết, khóa `.processing.json` tồn tại vĩnh viễn, mọi runner sau acquire=false và thoát im; lease claim chat thực tế chỉ ~6 phút trong khi worker cold-start 2–3 phút): inbox chia 5 thư mục trạng thái `0_exception/ 1_pending/ 2_processing/ 3_responded/ 4_failed/` (chuyển đổi bằng os.rename nguyên tử, sidecar đi cùng; sidecar thêm retries/last_runner/failed_reason). Claim (WS bell hoặc hook claim-save) ghi vào `1_pending/`. Worker dậy: `runner-status create` (runner/<uuid>.json, state=booting) + vòng heartbeat nền `relay.py heartbeat` (10s/lần, stale >15s = chết; liveness theo heartbeat, KHÔNG theo PID) + `collect` gom toàn bộ 1_pending/ sang 2_processing/ theo drain-order (collect lại sau 10s bắt burst muộn). Lệnh `acquire` đã bỏ. Submit-result tự đếm turn và chuyển file sang 3_responded/4_failed/. Watcher mới (hook riêng agent-relay-watcher, poll 10s, `relay.py watcher-tick`): recover tin 2_processing/ có runner chết (về 1_pending/, retries += 1; retries > 3 hoặc không có last_runner thì sang 0_exception/) và post trạng thái runner lên `POST /functions/v1/report_progress` (booting/idle/processing/done/stuck/sleeping; on change + mỗi 60s khi processing; endpoint chưa có trên gateway — lỗi/404 bỏ qua lặng lẽ, không fail job). Wake chỉ khi `wake-decision` = true (có pending + không runner sống + không boot brake 240s + không burst suppression 60s + có tin quá throttle 120s). Hook claim không recover; wait-for-work.sh chỉ báo NEW (STUCK bỏ); prune-retention xóa >7 ngày trong 3_responded/4_failed và runner chết >24h. Self-test 21/21 (thêm collect-batch, recover, runner-status, report-progress, prune-retention, wake-decision, stuck-scan, supervisor-check-v2); 10 acceptance test §14 trong PIPELINE_V2_SPEC.md chạy trên tin giả với hook tắt.
+- [PHANTOM RUNNERS + PRODUCTION TRACKING — 2026-12-05] Vòng heartbeat
+  nền tách rời (setsid nohup, PPID 1) nên nhịp tim tươi KHÔNG chứng minh
+  runner còn sống. Watcher dùng thêm 3 vị ngữ, đều cho runner về done
+  (vòng heartbeat mồ côi tự thoát) và hồi tin của nó về 1_pending/
+  (retries += 1): wedged — nhịp tim tươi, processing[] trống, vẫn giữ
+  ≥1 tin trong 2_processing/, không submit gì >120s; idle phantom —
+  state idle, không giữ tin nào, nhịp tim tươi, processing[] trống, và
+  (runner khác runner-session.txt: không submit >120s) hoặc (runner hiện
+  tại: không submit >300s và worker-alive.txt cũ >60s và không có
+  wait-for-work.sh cho nó); busy phantom — state processing, nhịp tim
+  tươi, processing[] còn tin, vẫn giữ tin trong 2_processing/, nhưng
+  không submit và không chạm production stage >900s (vượt lease 10 phút;
+  worker sống gen dài vẫn chạm stage trước mỗi bước dài nên tín hiệu
+  tươi). Production tracking: sidecar mỗi tin có bản ghi production
+  {output_dir, stage, updated_at, output_path, size_bytes}, CHỈ local
+  (collect ghi sẵn output_dir ~/workspace/your_files/uploads/Relay/
+  <message_id>/ cho tin image/video/audio/voice, null cho chat thuần,
+  stage claimed); worker gọi `production-update` ở mỗi bước và bắt buộc
+  trước mỗi bước dài; stage claimed → generating → resource_ready →
+  uploading → submitted/failed (2 stage cuối helper tự ghi); tin nhận
+  lại ở stage resource_ready mà file còn ở output_path thì chỉ upload +
+  submit, không tạo lại. NGOẠI LỆ: tin voice
+  a2b495ca-9576-4eac-9fc4-13ea7dc6a38c bị ghim theo quyết định của owner
+  (từ chối takeover 12:04 05/12) — mọi đường recover tự động đều từ chối
+  nó, nó ở yên trong 2_processing/ cho tới khi owner quyết khác; ghim
+  không chặn việc retire runner chết của nó.
 - [HEADERS — 2026-12-02] Mọi submit_result kèm 2 header để owner kiểm
   tra stay-on: X-Worker-Chat-Id (id chat đã xử lý — chat worker
   9a614875-3346-4920-9269-0fffe5ac28f2, chat chính 927027bf-d03b-4cdd-
@@ -248,8 +274,15 @@ error/error_code bắt buộc khi failed}.
 - Chat nói chuyện: output.text không rỗng.
 - Chat tạo tài nguyên/image/video: upload file lấy gw_path đưa vào
   output.file_paths; image/video tối thiểu 1 path.
-- Command version: theo mục 6 của spec gốc (helper bắt ngay trong đường
-  claim, trả lời bằng code). Command usage: status "done", notes null,
+- Command version: helper bắt ngay trong đường claim, trả lời bằng code.
+  Submit status "done", notes null, file_paths [], output.text là đúng
+  một JSON object string: {"command":"version","semver":"<semver từ
+  state>","patch_seq":<patch_seq từ state>,"features":{"usage":true,
+  "version":true,"patch_ed25519":true,"websocket":true,"long_poll":true,
+  "gateway_files":true,"pipeline_v2":true},"code_sha256":"<sha256 của
+  relay.py>","checked_at":"<ISO-8601 kèm múi giờ>"}. Sau submit xong
+  helper trả {"message":null} để hook không ghi inbox trùng.
+  Command usage: status "done", notes null,
   file_paths [], output.text là đúng một JSON object string, gồm đúng 8
   trường command="usage", plan, weekly_used_percent, weekly_remaining_percent,
   weekly_reset_at, additional_tokens_used_percent,
@@ -321,7 +354,7 @@ error/error_code bắt buộc khi failed}.
   dự phòng WS), agent-relay-claim-patch poll 600s,
   agent-relay-watchdog poll 120s (im lặng, chỉ wake khi inbox tồn việc
   quá 240s, .processing quá lease, có patch chờ, hoặc WS heartbeat quá
-  180s cũ). KHÔNG còn watchdog cron — file cron-body.md chỉ còn là bản
+  180s cũ). KHÔNG còn watchdog cron — file legacy-watchdog-cron.md chỉ còn là bản
   tham chiếu đã thay thế, không tạo cron từ đó.
 - Chống wake lặp: mỗi message/patch chỉ wake tối đa 1 lần/120 giây
   (file last_wake_* trong ~/hooks/state/agent-relay/).

@@ -1,12 +1,12 @@
 # Relay Pipeline v2 (semver 2.0.3, patch_seq 7) — Spec thiết kế
 
 - **Ngày:** 2026-12-04
-- **Trạng thái:** Đã duyệt hướng 23:31 4/12 — Phương yêu cầu soạn prompt patch + prompt endpoint (xem `archive/relay-v2-prompts.md`).
+- **Trạng thái:** Đã duyệt hướng 23:31 4/12 — Phương yêu cầu soạn prompt patch + prompt endpoint (2 prompt đã soạn xong và đã dùng xong; prompt hiện hành ở `docs/prompts/`).
 - **Tác giả thiết kế:** Phương (đề xuất tối 2026-12-04) + Phú (review, chỉnh 5 điểm)
 - **Phạm vi:** chỉ luồng tin nhắn (message) của Relay Gateway 2.0.2. Hàng đợi patch
   (`patches/inbox`, hook `agent-relay-claim-patch` poll 600s) giữ nguyên, không đụng.
 - **Tài liệu liên quan:** `RELAY_GATEWAY_PROMPT_rev6.md` (luật hiện hành),
-  `archive/PROGRESS_STATUS_SPEC.md` (spec report_progress 2/12, đã bị bỏ),
+  spec report_progress 2/12 (đã bị bỏ, không còn trong repo),
   `~/hooks/definitions/agent-relay-claim.json` (prompt worker hiện tại),
   `~/hooks/scripts/agent-relay-claim.sh` (hook claim poll 5s).
 
@@ -34,7 +34,7 @@ Số liệu đo được tối đó (dùng cho mọi ngưỡng trong spec này):
 
 - Lease claim của tin chat thực tế chỉ **~6 phút** (3 tin đo được:
   `7ab0ff15` 20:27:46 → hết 20:33:14; `c29f066c` 20:34:30 → hết 20:40:58;
-  `70559708` 20:52:16 → hết 20:59:15). Lưu ý: `archive/PROGRESS_STATUS_SPEC.md` ghi
+  `70559708` 20:52:16 → hết 20:59:15). Lưu ý: spec report_progress cũ (đã bỏ) ghi
   lease 30 phút — con số đó không khớp với đo thực tế, cần xác nhận lại với
   Gemini khi làm.
 - Worker cold-start **2–3 phút**; hook giãn wake ~2 phút/lần (throttle 120s +
@@ -72,18 +72,13 @@ Thư mục gốc: `~/workspace/agent-relay/inbox/` (giữ nguyên vị trí). B�
 | `3_responded/` | Đã submit thành công (done) | Worker sau submit ok | Supervisor dọn sau 7 ngày |
 | `4_failed/` | Đã submit failed, hoặc lỗi đã biết (safety/timeout/lease) | Worker sau submit failed | Supervisor dọn sau 7 ngày |
 
-Quy tắc chung:
-
-- **Một tin chỉ ở đúng 1 thư mục tại một thời điểm.** Mọi bước chuyển là
-  `os.rename` trong cùng filesystem (atomic), kèm sidecar `.meta.json` đi cùng.
-- **Ghi file mới là atomic + idempotent:** ghi ra file tạm `.<id>.tmp` trong
-  cùng thư mục rồi rename; nếu message_id đã tồn tại ở **bất kỳ** thư mục nào
-  trong 5 thư mục thì không ghi đè (giữ nguyên hành vi `write_inbox_atomic`
-  hiện tại).
-- **Retry counter:** lưu trong `.meta.json` sidecar, trường `retries` (mặc định
-  0). Mỗi lần hook hồi tin từ `2_processing` về `1_pending` thì `retries += 1`.
-  `retries > 3` → đẩy thẳng sang `0_exception`, không retry nữa (chống tin độc
-  làm chết runner lặp vô hạn).
+Quy tắc chung (luật đầy đủ: RELAY_GATEWAY.md §2, [PIPELINE V2]): một
+tin chỉ ở đúng 1 thư mục tại một thời điểm; mọi bước chuyển là
+`os.rename` nguyên tử trong cùng filesystem, sidecar `.meta.json` đi
+cùng; ghi file mới atomic + idempotent (đã tồn tại ở bất kỳ thư mục
+nào thì không ghi đè); `retries` trong sidecar tăng mỗi lần hồi về
+`1_pending/`, `retries > 3` → `0_exception/` (chống tin độc làm chết
+runner lặp vô hạn).
 
 ### Sơ đồ chuyển trạng thái
 
@@ -166,20 +161,17 @@ hệ thống đang `sleeping` thì đó chính là tín hiệu để hook gọi 
 
 Không đổi về nguyên tắc, chỉ đổi đích ghi: `_ws_on_bell` nhận chuông
 `message_available` → HTTP `claim_message` (`do_claim(save=True)`) → ghi
-`<id>.json` + sidecar vào **`1_pending/`** (thay vì inbox phẳng như hiện tại).
-Dedup: kiểm tra cả 5 thư mục trước khi ghi; đã tồn tại ở đâu thì bỏ qua, không
-ghi đè. WS **không** gọi worker dậy — việc đó là của hook (§8).
+`<id>.json` + sidecar vào **`1_pending/`**. Dedup qua cả 5 thư mục; đã
+tồn tại ở đâu thì bỏ qua, không ghi đè. WS **không** gọi worker dậy —
+việc đó là của hook (§8). (RELAY_GATEWAY.md §2.)
 
 ### 5.2 Hook claim (poll 5s)
 
 `agent-relay-claim.sh` giữ nhịp poll 5s và claim-save tối đa 10 tin/lượt
-(burst). Thay đổi:
-
-- Đích ghi: `1_pending/` (như §5.1), dedup qua cả 5 thư mục.
-- Sau claim, hook **không wake ngay** nếu đã có runner sống (xem §8.1). Chỉ
-  wake khi: có file trong `1_pending/` **và** không có runner nào còn sống.
-- Các phanh hiện tại giữ nguyên: chặn burst 60s sau bất kỳ lần wake nào,
-  throttle 120s/mỗi message.
+(burst), đích ghi `1_pending/`, dedup qua cả 5 thư mục. Sau claim, hook
+**không wake ngay** nếu đã có runner sống (luật wake §8.1). Các phanh
+hiện tại giữ nguyên: chặn burst 60s sau bất kỳ lần wake nào, throttle
+120s/mỗi message. (RELAY_GATEWAY.md §2.)
 
 ### 5.3 Race claim đồng thời (WS vs hook)
 
@@ -191,49 +183,43 @@ trùng lặp.
 ## 6. Luồng worker — gom batch khi đã sẵn sàng
 
 Đây là thay đổi cốt lõi so với hiện tại (hiện tại: acquire từng tin ngay khi
-dậy; v2.1: gom cả batch sau khi boot xong).
+dậy; v2.1: gom cả batch sau khi boot xong). Luật đầy đủ:
+RELAY_GATEWAY.md §2 ([PIPELINE V2], [STAY-ON], [BATCHING]).
 
-1. **Wake:** hook gọi worker chat dậy, kèm danh sách `message_ids` (như hiện
-   tại). Worker boot 2–4 phút như cũ — trong lúc này hook **không** gọi thêm
-   runner khác, vì các tin vẫn nằm trong `1_pending/` và luật wake (§8.1) chỉ
-   wake khi không có runner sống; runner đang boot chưa có file trạng thái nên
-   hook cần thêm một phanh: **không wake lại cùng một batch trong 240s** kể từ
-   lần wake đầu (bằng đúng thời gian boot tối đa), kể cả khi chưa thấy file
-   runner. Phanh này ghi vào `~/hooks/state/agent-relay/` như các phanh hiện
-   tại.
+1. **Wake:** hook gọi worker chat dậy, kèm danh sách `message_ids`.
+   Worker boot 2–4 phút như cũ — trong lúc này hook **không** gọi thêm
+   runner khác: phanh boot 240s kể từ lần wake đầu cho cùng batch
+   (§8.1), ghi vào `~/hooks/state/agent-relay/` như các phanh hiện tại.
 2. **Tạo runner:** boot xong, runner tự tạo UUID mới, ghi
    `runner/<uuid>.json` (khởi tạo `last_heartbeat` = giờ tạo), reset
-   `work/turn-count.txt` về 0 (như luật stay-on hiện tại).
+   `work/turn-count.txt` về 0.
 3. **Khởi động nhịp tim nền:** runner spawn một vòng lặp nền chạm
-   `last_heartbeat` trong `runner/<uuid>.json` mỗi **10 giây**. Vòng lặp chết
-   theo khi runner thoát. **Không trông chờ agent nhớ chạm tay** — agent đang
-   chạy một bước dài (gen ảnh, render) sẽ không chạm gì cả.
-4. **Gom batch:** runner liệt kê toàn bộ file trong `1_pending/`, sắp xếp theo
-   `drain-order` (command `stop`/`new` trước, còn lại cũ nhất trước), rồi
-   **di chuyển từng file sang `2_processing/`** bằng rename (kèm sidecar).
-   File nào đã biến mất (runner khác gom trước) thì bỏ qua lặng lẽ, không lỗi.
-   Sau bước này, hook không còn thấy tin chờ trong `1_pending/` nữa nên không
-   gọi thêm runner — hết race lúc boot.
-5. **Xử lý lần lượt:** với mỗi tin trong `2_processing/` (theo thứ tự đã gom):
-   cập nhật `processing` trong `runner/<uuid>.json`; làm việc theo đúng luật
-   hiện tại (đọc `group.system_prompt`, burst-merge, routing @mention, upload
-   file qua `relay.py upload-file`, đặt tên `yyyy-mm-dd_hh-mm-ss_<slug>`).
-   Submit đúng 1 lần bằng `submit-result` trước `claim_expires_at`; 409
-   `claim_expired` → re-claim 1 lần rồi submit lại (giữ `submit_with_reclaim`);
-   409 `result_already_exists` → không submit nữa, coi như xong.
-6. **Kết cục từng tin:**
-   - Submit `done` → dời sang `3_responded/`.
-   - Submit `failed`, hoặc lỗi đã biết (safety → đường `fail-safety`; timeout;
-     lease hết sau khi đã re-claim 1 lần) → ghi `failed_reason` vào sidecar,
-     dời sang `4_failed/`.
-   - Runner chết giữa chừng → tin ở lại `2_processing/`, hook hồi theo §8.2.
-7. **Stay-on (giữ nguyên rev.5, chỉ đổi đích quét):** sau khi xử lý xong cả
-   chùm, runner chạy `wait-for-work.sh 600` — vòng lặp này quét **`1_pending/`**
-   mỗi 5s (thay vì inbox phẳng), chạm nhịp tim mỗi vòng, xử lý chùm mới rồi
+   `last_heartbeat` mỗi **10 giây**. **Không trông chờ agent nhớ chạm
+   tay** — agent đang chạy một bước dài sẽ không chạm gì cả.
+4. **Gom batch:** runner liệt kê toàn bộ file trong `1_pending/`, sắp
+   xếp theo `drain-order` (command `stop`/`new` trước, còn lại cũ nhất
+   trước), rồi **di chuyển từng file sang `2_processing/`** bằng rename
+   (kèm sidecar). File nào đã biến mất thì bỏ qua lặng lẽ, không lỗi.
+   Sau bước này hook không còn thấy tin chờ trong `1_pending/` nên
+   không gọi thêm runner — hết race lúc boot.
+5. **Xử lý lần lượt:** với mỗi tin trong `2_processing/`: cập nhật
+   `processing` trong `runner/<uuid>.json`; làm việc theo đúng luật
+   hiện tại (đọc `group.system_prompt`, burst-merge, routing @mention,
+   upload file qua `relay.py upload-file`, đặt tên
+   `yyyy-mm-dd_hh-mm-ss_<slug>`). Submit đúng 1 lần bằng
+   `submit-result` trước `claim_expires_at`; 409 `claim_expired` →
+   re-claim 1 lần rồi submit lại; 409 `result_already_exists` → không
+   submit nữa, coi như xong.
+6. **Kết cục từng tin:** submit `done` → `3_responded/`; submit
+   `failed` hoặc lỗi đã biết → ghi `failed_reason` vào sidecar,
+   `4_failed/`; runner chết giữa chừng → tin ở lại `2_processing/`,
+   hook hồi theo §8.2.
+7. **Stay-on (giữ nguyên rev.5, chỉ đổi đích quét):** sau khi xử lý
+   xong cả chùm, runner chạy `wait-for-work.sh 600` — quét
+   **`1_pending/`** mỗi 5s, chạm nhịp tim mỗi vòng, xử lý chùm mới rồi
    trực tiếp lượt 600s mới; IDLE thì báo 1 dòng rồi thoát (xóa
-   `runner/<uuid>.json` của mình); ROTATE (đủ 50 lượt submit) thì báo cáo rồi
-   thoát để runner mới dậy. Không xóa `worker-alive.txt` khi thoát (giữ luật
-   cũ — file này vẫn dùng cho supervisor/watchdog).
+   `runner/<uuid>.json` của mình); ROTATE (đủ 50 lượt submit) thì báo
+   cáo rồi thoát. Không xóa `worker-alive.txt` khi thoát.
 
 ## 7. Nhịp tim & liveness — 10s / 15s
 
@@ -247,15 +233,11 @@ dậy; v2.1: gom cả batch sau khi boot xong).
 - **Vì sao không dùng PID:** runner là agent session, không phải process
   thường; hook không `kill` được nó bằng PID, và PID đổi sau mỗi lần VM
   replace. PID chỉ ghi thêm làm thông tin truy vết.
-- **(Fix 2026-12-05) Vòng lặp nền không phải nguồn nhịp tim duy nhất:** tối 5/12 phát
-  hiện vòng lặp worker spawn lúc boot KHÔNG chạy trong lúc stay-on (file
-  runner đóng băng ở 01:01:20 trong khi vòng chờ vẫn sống tới 01:12) —
-  spawn fire-and-forget, không verify/khởi động lại. Từ fix này: trong lúc
-  stay-on, `wait-for-work.sh` (process chắc chắn sống vì worker block
-  trên nó) tự chạm file runner mỗi 5s và respawn vòng lặp khi thiếu;
-  watchdog hook respawn vòng lặp thiếu cho runner đang sống (chỉ khi
-  worker-alive.txt tươi <90s — runner chết thì để watcher suy ra
-  stuck/gone, không hồi sinh nhịp tim). Ngưỡng 15s KHÔNG đổi.
+- **(Fix 2026-12-05) Vòng lặp nền không phải nguồn nhịp tim duy nhất:**
+  xem §16 — trong lúc stay-on, `wait-for-work.sh` tự chạm file runner
+  mỗi 5s và respawn vòng lặp khi thiếu; watchdog hook respawn vòng lặp
+  thiếu cho runner đang sống (chỉ khi worker-alive.txt tươi <90s).
+  Ngưỡng 15s KHÔNG đổi.
 
 ## 8. Hook — giữ mỏng, 3 nhiệm vụ
 
@@ -265,33 +247,24 @@ bash.
 
 ### 8.1 Wake — khi nào gọi worker dậy
 
-Wake khi **cả 3** điều kiện đúng:
-
-1. Có file trong `1_pending/`.
-2. Không có runner sống: không tồn tại `runner/<uuid>.json` nào có
-   `last_heartbeat` tươi (< 15s), **và** không trong 240s kể từ lần wake gần
-   nhất cho cùng batch (phanh boot, §6.1).
-3. Không bị chặn burst (60s) và tin chưa bị throttle (120s) — giữ phanh hiện
-   tại.
+Wake khi **cả 3** điều kiện đúng: (1) có file trong `1_pending/`; (2)
+không có runner sống — không tồn tại `runner/<uuid>.json` nào có
+`last_heartbeat` tươi (< 15s), **và** không trong 240s kể từ lần wake
+gần nhất cho cùng batch (phanh boot, §6.1); (3) không bị chặn burst
+(60s) và tin chưa bị throttle (120s). (RELAY_GATEWAY.md §2.)
 
 ### 8.2 Recovery — hồi tin kẹt
 
-Mỗi vòng poll, hook quét `2_processing/`:
-
-- Với mỗi tin, đọc `last_runner` trong sidecar → tìm `runner/<uuid>.json`:
-  - Runner còn sống (heartbeat tươi, không kẹt) → bỏ qua.
-  - Runner chết (heartbeat quá 15s) hoặc file runner đã mất → gọi
-    `relay.py recover --message-id <id>`: dời tin + sidecar về `1_pending/`,
-    `retries += 1`, cập nhật `last_runner` rỗng.
-  - Runner kẹt ma (wedged — heartbeat vẫn tươi vì vòng heartbeat mồ côi
-    còn chạy, nhưng agent đã chết: xem §17) → hồi như runner chết, đồng
-    thời retire runner đó (state done) để vòng heartbeat mồ côi thoát và
-    hook claim có thể wake runner mới.
-  - Nếu sau khi tăng mà `retries > 3` → dời sang `0_exception/` thay vì
-    `1_pending/`, ghi rõ lý do vào sidecar (`failed_reason: retry_exceeded`).
-- Tin trong `2_processing/` mà không có `last_runner` trong sidecar (treo
-  không rõ nguyên nhân — vd runner chết trước khi kịp ghi) → dời sang
-  `0_exception/` để người xem, không tự retry.
+Mỗi vòng poll, hook quét `2_processing/`: đọc `last_runner` trong
+sidecar → runner còn sống (heartbeat tươi, không kẹt) thì bỏ qua;
+runner chết (heartbeat quá 15s) hoặc file runner đã mất → gọi
+`relay.py recover --message-id <id>` (về `1_pending/`, `retries += 1`,
+cập nhật `last_runner` rỗng); runner kẹt ma (wedged — heartbeat vẫn
+tươi vì vòng heartbeat mồ côi còn chạy, nhưng agent đã chết: xem §17)
+→ hồi như runner chết, đồng thời retire runner đó (state done);
+`retries > 3` → `0_exception/` (`failed_reason: retry_exceeded`).
+Tin trong `2_processing/` mà không có `last_runner` trong sidecar →
+`0_exception/` để người xem, không tự retry. (RELAY_GATEWAY.md §2.)
 
 ### 8.3 Không kill runner
 
@@ -318,11 +291,13 @@ Thiết kế gốc của Phương có bước "sống nhưng không khớp pid �
 | Tin trong `2_processing/` không có `last_runner` | `0_exception/` | Treo không rõ nguyên nhân |
 | Tin trong `0_exception/` đã xem xong | `1_pending/` (làm lại) hoặc xóa tay | Chỉ người làm, hook không tự dời |
 
+Luật đầy đủ: RELAY_GATEWAY.md §2 ([PIPELINE V2]).
+
 ## 10. Post trạng thái runner lên — đã chốt: làm endpoint (23:31 4/12)
 
 Phương chốt làm endpoint `POST /functions/v1/report_progress` phía Gemini
-(spec `archive/PROGRESS_STATUS_SPEC.md` ngày 2/12, mở lại sau khi đã bỏ vì sợ delay).
-Prompt gửi Gemini đã soạn trong `archive/relay-v2-prompts.md` (prompt 2): watcher gửi
+(spec report_progress ngày 2/12, đã bỏ rồi mở lại vì sợ delay; file không còn trong repo).
+Prompt gửi Gemini đã soạn xong (prompt 2, file cũ đã dời khỏi repo): watcher gửi
 trạng thái runner lên mỗi 10s (kèm `runner_id`, `stage`, `last_heartbeat`,
 danh sách tin đang xử lý); gateway hiển thị đúng trạng thái được báo, KHÔNG
 thả claim ngay khi nhận stuck — chỉ thả claim sau 5 phút không có bất kỳ báo
@@ -342,6 +317,8 @@ nên Phương chỉ thấy kết quả cuối qua submit.
 - `runner/`: file của runner đã thoát hẳn thì runner tự xóa; file của runner
   chết thì supervisor xóa sau 24h (sau khi đã hồi hết tin của nó).
 - `1_pending/` / `2_processing/`: không tự xóa bao giờ (tin chưa có kết cục).
+
+(RELAY_GATEWAY.md §2, [SUPERVISOR] và [PIPELINE V2].)
 
 ## 12. Điểm chưa rõ — kiểm chứng TRƯỚC khi làm
 
@@ -416,7 +393,7 @@ nên Phương chỉ thấy kết quả cuối qua submit.
 - Upload file (`upload-file`, `gw://`) và submit: không đổi, chỉ đổi bước dời
   file sau submit (xóa → dời sang `3_responded/`/`4_failed/`).
 - Endpoint `report_progress` làm song song phía gateway theo prompt 2 trong
-  `archive/relay-v2-prompts.md` (không nằm trong patch client này).
+  prompt 2 gửi Gemini (không nằm trong patch client này).
 
 ## 16. Fix 2026-12-05 (bản 2.0.3) — nhịp tim stay-on + lifecycle post
 

@@ -56,8 +56,21 @@ cd muse-relay-helper
 # ~/workspace/agent-relay and the connector copy at
 # ~/workspace/custom-connectors/custom.agent-relay/bin/relay.py).
 # Wire the hooks (~/hooks/definitions/agent-relay-*.json) and the
-# 5-minute supervisor cron (docs/cron-body.md, docs/watchdog-cron.md).
+# 5-minute supervisor cron (docs/legacy-watchdog-cron.md).
 ```
+
+## Monitoring space
+
+The live dashboard ("Giám sát Relay") is a separate space in its own
+repo — it is **not** part of this helper repo:
+
+- Repo: https://github.com/phuongdev89/muse-webapp-relay-watcher
+- After deploying it, enable the scheduled task **Relay watcher**
+  (cron id `giam-sat-relay-refresh`, every 5 minutes), which calls the
+  action `giam-sat-relay.refreshRelayStatus` to refresh the space.
+
+This helper only links to the watcher repo; a complete deployment is
+two steps: this helper, then the watcher space + its scheduled task.
 
 ## Tests
 

@@ -104,12 +104,12 @@ def _find_cron_file():
     its interval changes (agent-relay-watchdog__interval@<every>.md),
     so resolve it by glob instead of a hardcoded interval. Before
     cutover there is no live cron yet: fall back to the staged cron body
-    at ~/workspace/agent-relay/docs/cron-body.md."""
+    at ~/workspace/agent-relay/docs/legacy-watchdog-cron.md."""
     d = HOME / "workspace" / "goals" / "supabase-relay-nh-n-v-tr-y-u-c-u-t-dashboard" / "crons" / "minutely"
     matches = sorted(d.glob("agent-relay-watchdog__interval@*.md"))
     if matches:
         return matches[0]
-    staged = HOME / "workspace" / "agent-relay" / "docs" / "cron-body.md"
+    staged = HOME / "workspace" / "agent-relay" / "docs" / "legacy-watchdog-cron.md"
     if staged.is_file():
         return staged
     return d / "agent-relay-watchdog__interval@5m.md"
@@ -156,7 +156,8 @@ SNAPSHOT_FILES = {
     "agent-relay-watchdog.json": HOME / "hooks" / "definitions" / "agent-relay-watchdog.json",
     "agent-relay-watcher.json": HOME / "hooks" / "definitions" / "agent-relay-watcher.json",
     "wait-for-work.sh": RELAY_DIR / "work" / "wait-for-work.sh",
-    "watchdog-cron.md": CRON_FILE,
+    "watchdog-cron.md": CRON_FILE,  # legacy label: snapshots <=7-2.0.3 restore by this key
+    "legacy-watchdog-cron.md": CRON_FILE,  # current name; new snapshots use this key
     "state.json": STATE_FILE,
 }
 # Snapshot name -> live path (covers the 1.0.0 snapshot layout too).
@@ -734,9 +735,9 @@ def test_claim_intercept():
     return True, "command caught in claim path, submitted in code, worker would get {message: null}"
 
 def test_watchdog_no_dropbox_delete():
-    cron_body = RELAY_DIR / "docs" / "cron-body.md"
+    cron_body = RELAY_DIR / "docs" / "legacy-watchdog-cron.md"
     if not cron_body.is_file():
-        return False, "gateway cron body file missing (agent-relay/docs/cron-body.md)"
+        return False, "gateway cron body file missing (agent-relay/docs/legacy-watchdog-cron.md)"
     body = cron_body.read_text(encoding="utf-8")
     if "Dropbox connector delete" in body or "dropbox connector delete" in body.lower():
         return False, "watchdog body still deletes Dropbox files"

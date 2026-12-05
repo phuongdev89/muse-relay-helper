@@ -48,6 +48,10 @@ Những nguyên tắc định hình toàn bộ code:
   | `3_responded/` | Đã submit xong |
   | `4_failed/` | Đã submit lỗi (sidecar: `failed_reason`) |
 
+Luật đầy đủ của 5 thư mục, claim flow và watcher nằm ở
+RELAY_GATEWAY.md §2 ([PIPELINE V2], [SUPERVISOR]); guide này giữ
+góc nhìn vận hành.
+
 ## 2. Vòng đời runner
 
 **Runner** là một lần dậy của worker: một UUID, file trạng thái ở
@@ -57,40 +61,31 @@ Những nguyên tắc định hình toàn bộ code:
 booting → processing → idle (stay-on) → done (→ sleeping)
 ```
 
-- **Dậy.** Worker tạo runner (`runner-status create`), reset
+Luật đầy đủ ở RELAY_GATEWAY.md §2 ([PIPELINE V2], [STAY-ON],
+[HEADERS]) và §6 (retry):
+
+- **Dậy.** `runner-status create` ghi file runner, reset
   `work/turn-count.txt` về 0, ghi uuid vào
   `work/runner-session.txt`, spawn `relay.py heartbeat`
-  (chạm `last_heartbeat` mỗi 10 giây; cũ quá 15 giây coi như chết).
-- **Gom.** `collect` chuyển mọi file `1_pending/` sang
-  `2_processing/` theo drain order (command trước, rồi cũ trước),
-  gắn `last_runner` vào từng sidecar. Gom lại sau 10 giây để bắt
-  tin burst tới muộn.
-- **Submit.** `submit_with_reclaim` lưu đúng payload vào
-  `processing/held/<id>.json` **trước** khi submit, để mất ack thì
-  thử lại bằng payload *giống hệt*. `409 claim_expired` thì
-  claim lại một lần rồi submit lại với claim id mới; hết hạn lần
-  hai thì bỏ sang `4_failed/` (`claim_expired`).
-- **Trực (stay-on).** Xong một chùm, worker chạy
-  `wait-for-work.sh 600 <runner-uuid>`: mỗi 5 giây chạy
-  `claim-save`, quét `1_pending/`, chạm file runner và
-  `work/worker-alive.txt`, respawn vòng heartbeat nếu thiếu. Có việc
-  mới → in `NEW <ids>` rồi làm chùm mới. Im 10 phút → set state
-  `done`, post `sleeping`, thoát `IDLE`.
-- **Xoay.** Đủ 50 lượt submit thì waiter in `ROTATE`; worker báo
-  cáo rồi thoát để tin sau gọi worker mới với context sạch.
+  (chạm mỗi 10 giây; cũ quá 15 giây coi như chết).
+- **Gom.** `collect` chuyển `1_pending/` sang `2_processing/` theo
+  drain order (command trước, rồi cũ trước); gom lại sau 10 giây để
+  bắt tin burst tới muộn.
+- **Submit.** Payload được lưu vào `processing/held/` trước khi
+  submit để mất ack thì thử lại bằng payload *giống hệt*; `409
+  claim_expired` thì claim lại một lần rồi submit lại, hết hạn lần
+  hai thì sang `4_failed/`.
+- **Trực / xoay.** Xong một chùm, worker trực thêm tối đa 10 phút
+  im lặng (`wait-for-work.sh 600`) rồi thoát `IDLE`; đủ 50 lượt
+  submit thì waiter in `ROTATE` và worker thoát để tin sau gọi
+  worker mới với context sạch.
 
-Gộp burst (rev.3): tin chat thuần cùng thread được trả lời chung —
-tin mới nhất nhận câu đầy đủ, mỗi tin cũ hơn chỉ nhận 1 emoji tích
-cực ngẫu nhiên (`✅ 👍 👌 🙏 ✨ 😊`). Tin chat tạo tài nguyên, tin
-ảnh/video, và command được xử lý + submit riêng theo đúng message id
-+ claim id của chúng.
-
-Command của owner (`stop` / `new`) được trả lời **bằng code**, không
-qua worker: chúng bị bắt ngay trong đường claim và xử lý inline.
-`stop` submit mọi job đang chạy dạng `failed` /
-`stopped_by_owner_stop` (server từ chối status `stopped` với 400)
-rồi kill vòng chờ stay-on. `new` kill vòng chờ, xóa file runner cũ,
-bắt đầu runner mới.
+Gộp burst (rev.3) và command của owner (`stop` / `new`) theo
+RELAY_GATEWAY.md §2: tin chat thuần cùng thread được trả lời chung
+(tin mới nhất nhận câu đầy đủ, tin cũ hơn mỗi tin 1 emoji ngẫu
+nhiên); tin chat tạo tài nguyên, tin ảnh/video và command được
+submit riêng; `stop` / `new` được trả lời bằng code, không qua
+worker.
 
 ## 3. Các hook
 
@@ -99,12 +94,12 @@ Tất cả hook nằm ở `~/hooks/` (`definitions/`, `scripts/`,
 
 | Hook | Chu kỳ | Việc |
 | --- | --- | --- |
-| `agent-relay-claim` | 5 giây | `claim-save` (kéo hàng đợi server, tối đa 10 tin/lượt) + `wake-decision`: chỉ gọi dậy khi có pending, không có runner sống, không trong 240 giây boot brake, không trong 60 giây burst suppression, và có tin quá throttle 120 giây |
-| `agent-relay-stuck-chat` | 30 giây | Gọi chat chính dậy vì tin chat đơn giản nằm quá 60 giây trong `1_pending/` (hoặc `2_processing/` quá 240 giây với runner đã chết). Hook này **không** kiểm tra runner có vẻ sống hay không — nhờ vậy tin kẹt sau lưng runner ma vẫn được cứu |
-| `agent-relay-watcher` | 10 giây | `watcher-tick`: thu hồi tin `2_processing/` kẹt, cho idle-phantom runner về done, post thay đổi trạng thái runner lên `report_progress` |
-| `agent-relay-watchdog` | 120 giây | Im lặng trừ khi có sự cố: việc tồn inbox quá 240 giây không ai nhận, processing hết lease, có patch đang chờ, hoặc WS heartbeat cũ quá 180 giây (restart listener) |
-| `agent-relay-claim-patch` | 600 giây | Claim envelope patch |
-| cron supervisor (`gateway-relay-poll`) | 5 phút | `supervisor-check`; chỉ báo về chat chính khi có sự cố. Submit lại held payload dưới 30 phút tuổi; xóa held payload quá 24 giờ |
+| `agent-relay-claim` | 5 giây | `claim-save` (tối đa 10 tin/lượt) + `wake-decision` — chỉ gọi dậy khi có pending và không có runner sống (RELAY_GATEWAY.md §2) |
+| `agent-relay-stuck-chat` | 30 giây | Gọi chat chính dậy vì tin chat đơn giản quá 60 giây trong `1_pending/` (hoặc `2_processing/` quá 240 giây với runner đã chết). Hook này **không** kiểm tra runner có vẻ sống hay không — nhờ vậy tin kẹt sau lưng runner ma vẫn được cứu |
+| `agent-relay-watcher` | 10 giây | `watcher-tick`: thu hồi tin `2_processing/` kẹt, cho phantom runner về done, post thay đổi trạng thái runner lên `report_progress` (RELAY_GATEWAY.md §2) |
+| `agent-relay-watchdog` | 120 giây | Im lặng trừ khi có sự cố (RELAY_GATEWAY.md §2, [SUPERVISOR], và §9) |
+| `agent-relay-claim-patch` | 600 giây | Claim envelope patch (RELAY_GATEWAY.md §4) |
+| cron supervisor (`gateway-relay-poll`) | 5 phút | `supervisor-check`; chỉ báo về chat chính khi có sự cố; luật held payload ở RELAY_GATEWAY.md §2 |
 
 Lỗi `report_progress` (404 / lỗi mạng) được bỏ qua lặng lẽ, không
 bao giờ làm fail job. Post idle đã bắt đầu trả HTTP 200; watcher cứ
@@ -138,102 +133,46 @@ Chạy từ thư mục gốc của relay. Trợ giúp đầy đủ nằm trong d
 
 Runner mà agent chết có thể trông vẫn sống, vì vòng heartbeat tách
 ra (spawn bằng `setsid`, PPID 1) vẫn chạm `last_heartbeat`. Nhịp tim
-tươi **không** phải bằng chứng còn sống. Watcher dùng 3 quy tắc
-riêng; cả 3 đều cho runner về `done`, để vòng lặp mồ côi tự thoát ở
-lượt chạm tiếp theo.
+tươi **không** phải bằng chứng còn sống. Watcher dùng 3 vị ngữ —
+định nghĩa đầy đủ ở RELAY_GATEWAY.md §2 ([PHANTOM RUNNERS +
+PRODUCTION TRACKING]); lý do thiết kế và lịch sử sự cố ở
+PIPELINE_V2_SPEC.md §17:
 
-**Wedged** (`_is_wedged_rec`, fix 2026-12-05, vụ `244b7549`):
-nhịp tim tươi **và** `processing[]` trống **và** runner còn giữ ít
-nhất 1 tin trong `2_processing/` **và** không submit gì quá 120 giây.
-Tin của nó được thu hồi về `1_pending/` (retries += 1), runner bị
-cho về done.
+- **Wedged**: nhịp tim tươi, `processing[]` trống, vẫn giữ ít nhất
+  1 tin trong `2_processing/`, không submit gì quá 120 giây.
+- **Idle phantom**: state `idle`, không giữ tin nào, nhịp tim tươi,
+  `processing[]` trống — cộng thêm không submit quá 120 giây
+  (runner không phải hiện tại) hoặc quá 300 giây kèm
+  `worker-alive.txt` cũ quá 60 giây và không có waiter (runner hiện
+  tại). Runner khỏe đang trực không bao giờ bị gắn cờ: waiter của nó
+  giữ `worker-alive.txt` tươi, và tuổi progress không bao giờ một
+  mình kết tội runner hiện tại.
+- **Busy phantom**: state `processing`, `processing[]` còn tin, vẫn
+  giữ tin, nhưng không submit gì và không chạm stage sản xuất quá
+  900 giây. Gắn cờ nhầm cũng chỉ tốn một lần thu hồi (retries += 1);
+  runner mới tái dùng file `resource_ready` thay vì tạo lại.
 
-**Idle phantom** (`_is_idle_phantom_rec`, fix 2026-12-05, vụ
-`925a37bc` / `2804c8f4`): runner **không giữ** tin nào nên luật
-wedged không nhìn thấy. Chỉ bị gắn cờ khi **tất cả** các điều sau
-đúng:
+Cả 3 đều cho runner về `done`, để vòng lặp mồ côi tự thoát ở lượt
+chạm tiếp theo. Idle phantom được tính là **không sống**, nên
+`live_runners()` / `wake_decision()` không còn báo `runner-on-duty`
+và hook claim có thể gọi runner mới dậy; `watcher_tick()` chạy một
+lượt cho về done trên toàn bộ file runner kể cả khi `2_processing/`
+trống.
 
-- state `idle`, nhịp tim tươi (dưới 15 giây), `processing[]` trống,
-  không giữ gì trong `2_processing/`;
-- **cộng thêm một trong hai:**
-  - *Runner không phải runner hiện tại* (uuid khác
-    `runner-session.txt`): không submit quá 120 giây. Nó không bao
-    giờ là waiter đang trực (chỉ worker của runner hiện tại mới chờ),
-    nên file idle cũ là đồ thừa. 120 giây ân hạn để worker cũ kịp
-    submit xong lúc bàn giao.
-  - *Runner hiện tại*: không submit quá 300 giây **và**
-    `worker-alive.txt` cũ quá 60 giây (waiter chạm nó mỗi 5 giây)
-    **và** không có tiến trình `wait-for-work.sh` nào chạy cho nó
-    (worker luôn truyền uuid làm `$2` nên waiter gắn được với từng
-    runner).
-
-**Không bao giờ bị gắn cờ:** runner thật đang trực. Lúc chờ, waiter
-của nó giữ `worker-alive.txt` tươi; lúc làm việc, tin nằm trong
-`processing[]`. Runner khỏe ngồi idle trọn 600 giây stay-on với
-`last_progress_at` cũ, nên tuổi progress không bao giờ một mình kết
-tội runner hiện tại. `worker-alive.txt` là file toàn cục nên chỉ dùng
-làm bằng chứng phụ là *không có* waiter nào đang chạy, không bao giờ
-dùng để đổ tội cho một runner cụ thể.
-
-Tích hợp: idle phantom được tính là **không sống**
-(`_is_alive_rec`), nên `live_runners()` / `wake_decision()` không còn
-báo `runner-on-duty` vì chúng và hook claim có thể gọi runner mới
-dậy; `list_runners()` suy chúng thành `gone`; `watcher_tick()` chạy
-một lượt cho về done trên toàn bộ file runner kể cả khi
-`2_processing/` trống (chỉ `recover_scan` thì không thấy chúng vì nó
-chỉ duyệt tin).
-
-**Busy phantom** (`_is_busy_phantom_rec`, fix 2026-12-05, vụ
-`e5c050bf` / `a2b495ca`): agent chết **giữa lúc đang tạo tài nguyên**
-trong khi vẫn giữ tin trong `processing[]`, nên cả luật wedged
-(`processing[]` phải trống) lẫn luật idle (state phải là `idle`)
-đều không nhìn thấy. Chỉ bị gắn cờ khi **tất cả** các điều sau đúng:
-
-- state `processing`, nhịp tim tươi (dưới 15 giây), `processing[]`
-  còn tin, vẫn giữ ít nhất 1 tin trong `2_processing/`;
-- **không có hoạt động gì quá 900 giây**, trong đó hoạt động là một
-  lần submit (`last_progress_at`, thiếu thì lấy `started_at`)
-  **hoặc** một lần chạm stage sản xuất trên bất kỳ tin nào đang giữ
-  (xem dưới).
-
-Ngưỡng 900 giây cố tình vượt lease claim 10 phút: worker sống đang
-gen tài nguyên dài thì đã chạm stage sản xuất trước mỗi bước dài
-(theo spec cho worker) nên tín hiệu của nó vẫn tươi trong lease; chỉ
-agent chết mới im quá lease. Gắn cờ nhầm cũng chỉ tốn một lần thu hồi
-(retries += 1) rồi claim lại — runner mới tái dùng file
-`resource_ready` thay vì tạo lại — không mất dữ liệu.
-`list_runners()` suy busy phantom thành `stuck`;
-`recover_message()` cho runner về done ngay lúc thu hồi (như luật
-wedged — một khi tin đã rời `2_processing/` thì luật không còn thấy
-runner nữa) và báo lý do `runner-busy-phantom`; lượt cho về done của
-watcher lo cho các runner mà toàn bộ tin đều bị ghim nên không bao
-giờ rời đi.
-
-**Theo dõi sản xuất** (cùng fix): mỗi tin mang một bản ghi
-`production` trong sidecar — `{output_dir, stage, updated_at,
-output_path, size_bytes}` — **chỉ local, không bao giờ post lên
-gateway**. `collect` ghi sẵn nó (tin image/video/audio/voice:
-`output_dir` = `~/workspace/your_files/uploads/Relay/<message_id>/`;
-tin chat thuần: null; stage `claimed`). Worker gọi `relay.py
-production-update --message-id <id> --stage <stage> [--output-path
-<file>] [--output-dir <dir>]` ở mỗi bước và trước mỗi bước dài; các
-stage là `claimed` → `generating` → `resource_ready` (ghi kích thước
-file) → `uploading` → `submitted`/`failed` (hai stage cuối helper tự
-ghi khi submit). Tin được claim lại thì nối tiếp chứ không làm lại từ
-đầu theo bản ghi này: stage `resource_ready` mà file còn ở
-`output_path` thì chỉ upload + submit
-(`production_reuse_decision`); còn lại thì tạo lại. Tin claim từ
-trước fix này không có bản ghi thì fallback về lần submit /
-`started_at` của runner.
+**Theo dõi sản xuất** (cùng fix; luật đầy đủ ở RELAY_GATEWAY.md
+§2): mỗi tin mang một bản ghi `production` chỉ-local trong sidecar
+— `{output_dir, stage, updated_at, output_path, size_bytes}` — các
+stage `claimed` → `generating` → `resource_ready` → `uploading` →
+`submitted`/`failed`. Worker gọi `production-update` ở mỗi bước và
+trước mỗi bước dài; tin được claim lại ở stage `resource_ready` mà
+file còn ở `output_path` thì chỉ upload + submit, không tạo lại.
 
 **Tin bị ghim.** `a2b495ca-9576-4eac-9fc4-13ea7dc6a38c` (voice,
 2026-12-05) bị ghim theo quyết định trực tiếp của owner (từ chối
-takeover lúc 12:04 +07): `recover_message()` — điểm chặn duy nhất
-mọi đường thu hồi tự động đều đi qua — luôn từ chối nó
+takeover lúc 12:04 +07): `recover_message()` luôn từ chối nó
 (`pinned-no-recovery`), nên nó không bao giờ rời `2_processing/` bằng
 đường tự động. Ghim không chặn việc cho runner chết của nó về done.
-Muốn gỡ ghim phải có quyết định trực tiếp của người, không bao giờ
-do watcher tự làm.
+Muốn gỡ ghim phải có quyết định trực tiếp của người.
 
 Dấu hiệu agent chết thật (để đọc dashboard bằng tay): không còn tiến
 trình `wait-for-work.sh`, `worker-alive.txt` cũ quá 90 giây, không
@@ -250,6 +189,12 @@ vòng heartbeat chạy từ bản connector; giữ 2 bản giống hệt nhau
 `~/workspace/agent-relay/work/`. Docs và test không cần deploy.
 Deploy là bước có chủ đích: đừng deploy khi đang có chùm việc chạy,
 xong kiểm tra lại dòng version (`relay.py version`).
+
+**Không gian giám sát.** Bảng điều khiển trực tiếp ("Giám sát Relay")
+nằm trong repo riêng, https://github.com/phuongdev89/muse-webapp-relay-watcher
+— helper này chỉ dẫn link tới nó. Triển khai repo đó, rồi bật scheduled
+task **Relay watcher** (cron id `giam-sat-relay-refresh`, mỗi 5 phút,
+action `giam-sat-relay.refreshRelayStatus`) để space được làm tươi.
 
 **Hàng ngày.** Xem supervisor heartbeat
 (`work/supervisor-heartbeat.json`): WS tươi, cả 5 hook tươi, không
@@ -282,8 +227,8 @@ của chúng đã rời `2_processing/`). Không bao giờ đụng `0_exception/
   các Muse khác chưa nâng cấp.
 - **Seq 8 để dành** cho patch ký tiếp theo từ Gemini. Patch ký tới
   dưới dạng envelope Ed25519, `relay_patch.py` verify bằng public
-  key của owner trong `config/state.json`, apply kèm snapshot +
-  test.
+  key của owner trong `config/state.json` (luật đầy đủ của kênh vá:
+  RELAY_GATEWAY.md §4), apply kèm snapshot + test.
 - `self-test` và `tests/` phải pass trước mọi commit đụng tới
   `relay.py`.
 

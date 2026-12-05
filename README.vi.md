@@ -56,8 +56,21 @@ cd muse-relay-helper
 # ~/workspace/agent-relay, bản copy connector ở
 # ~/workspace/custom-connectors/custom.agent-relay/bin/relay.py).
 # Gắn các hook (~/hooks/definitions/agent-relay-*.json) và cron
-# supervisor 5 phút (docs/cron-body.md, docs/watchdog-cron.md).
+# supervisor 5 phút (docs/legacy-watchdog-cron.md).
 ```
+
+## Không gian giám sát
+
+Bảng điều khiển trực tiếp ("Giám sát Relay") là một space riêng trong
+repo riêng — nó **không** thuộc repo helper này:
+
+- Repo: https://github.com/phuongdev89/muse-webapp-relay-watcher
+- Sau khi triển khai repo đó, bật scheduled task **Relay watcher**
+  (cron id `giam-sat-relay-refresh`, mỗi 5 phút), nó gọi action
+  `giam-sat-relay.refreshRelayStatus` để làm tươi space.
+
+Helper này chỉ dẫn link tới repo watcher; một lượt triển khai đầy đủ
+gồm 2 bước: helper này, rồi space watcher + scheduled task của nó.
 
 ## Test
 

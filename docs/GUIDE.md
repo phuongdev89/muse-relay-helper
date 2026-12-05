@@ -48,6 +48,10 @@ Principles that shape everything here:
   | `3_responded/` | Submitted done |
   | `4_failed/` | Submitted failed (sidecar: `failed_reason`) |
 
+Full rules for the five folders, the claim flow, and the watcher live
+in RELAY_GATEWAY.md §2 ([PIPELINE V2], [SUPERVISOR]); this guide keeps
+the operator view.
+
 ## 2. Runner lifecycle
 
 A **runner** is one wake of the worker: a UUID, a state file in
@@ -57,41 +61,30 @@ A **runner** is one wake of the worker: a UUID, a state file in
 booting → processing → idle (stay-on) → done (→ sleeping)
 ```
 
-- **Boot.** The worker creates the runner (`runner-status create`),
-  resets `work/turn-count.txt` to 0, writes its uuid to
+Full rules live in RELAY_GATEWAY.md §2 ([PIPELINE V2], [STAY-ON],
+[HEADERS]) and §6 (retry):
+
+- **Boot.** `runner-status create` writes the runner file, resets
+  `work/turn-count.txt` to 0, records the uuid in
   `work/runner-session.txt`, and spawns `relay.py heartbeat`
-  (touches `last_heartbeat` every 10 s; stale > 15 s = dead).
-- **Collect.** `collect` moves every `1_pending/` file to
-  `2_processing/` in drain order (commands first, then oldest
-  first), tagging each sidecar with `last_runner`. A second collect
+  (10 s touch; stale > 15 s = dead).
+- **Collect.** `collect` moves `1_pending/` to `2_processing/` in
+  drain order (commands first, then oldest first); a second collect
   10 s later catches late burst arrivals.
-- **Submit.** `submit_with_reclaim` saves the exact payload to
-  `processing/held/<id>.json` **before** submitting, so a lost ack
-  retries the *same* payload. `409 claim_expired` triggers one
-  re-claim and resubmit with the new claim id; a second expiry gives
-  up to `4_failed/` (`claim_expired`).
-- **Stay-on.** After a batch the worker runs
-  `wait-for-work.sh 600 <runner-uuid>`: every 5 s it runs
-  `claim-save`, scans `1_pending/`, touches the runner file and
-  `work/worker-alive.txt`, and respawns the heartbeat loop if
-  missing. New work → `NEW <ids>` and another batch. 10 quiet
-  minutes → sets state `done`, posts `sleeping`, exits `IDLE`.
-- **Rotation.** After 50 submitted turns the waiter prints `ROTATE`;
-  the worker reports and exits so the next message wakes a fresh
-  worker with a clean context.
+- **Submit.** The payload is saved to `processing/held/` before
+  submitting, so a lost ack retries the *same* payload; one
+  re-claim on `409 claim_expired`, then `4_failed/`.
+- **Stay-on / rotation.** After a batch the worker waits up to
+  10 quiet minutes (`wait-for-work.sh 600`), then exits `IDLE`;
+  after 50 submitted turns the waiter prints `ROTATE` and the
+  worker exits so the next message wakes a fresh worker.
 
-Burst merging (rev.3): pure chat messages in one thread are answered
-together — the newest gets the full reply, each older one gets a
-single random positive emoji (`✅ 👍 👌 🙏 ✨ 😊`). Chat that creates
-resources, image/video messages, and commands are processed and
-submitted separately under their own message id + claim id.
-
-Owner commands (`stop` / `new`) are answered **in code**, never by
-the worker: they are caught in the claim path and handled inline.
-`stop` submits every in-flight job as `failed` /
-`stopped_by_owner_stop` (the server rejects status `stopped` with
-400) and kills the stay-on wait. `new` kills the wait, deletes the
-old runner file, and starts a fresh runner.
+Burst merging (rev.3) and owner commands (`stop` / `new`) follow
+RELAY_GATEWAY.md §2: pure chat in one thread is answered together
+(newest gets the full reply, older ones get one random emoji);
+resource-creating chat, image/video, and commands are submitted
+separately; `stop` / `new` are answered in code, never by the
+worker.
 
 ## 3. Hooks
 
@@ -100,12 +93,12 @@ All hooks live in `~/hooks/` (`definitions/`, `scripts/`,
 
 | Hook | Poll | Job |
 | --- | --- | --- |
-| `agent-relay-claim` | 5 s | `claim-save` (pull the server queue, up to 10/pass) + `wake-decision`: wake only when pending exists, no live runner, no 240 s boot brake, no 60 s burst suppression, and a message past its 120 s throttle |
-| `agent-relay-stuck-chat` | 30 s | Wake the main chat for simple chat sitting >60 s in `1_pending/` (or `2_processing/` >240 s with a dead runner). Does **not** check whether a runner looks live — that is how a message stuck behind a ghost runner still gets answered |
-| `agent-relay-watcher` | 10 s | `watcher-tick`: recover stuck `2_processing/` messages, retire idle-phantom runners, post runner stage changes to `report_progress` |
-| `agent-relay-watchdog` | 120 s | Silent unless something is wrong: work older than 240 s with nobody on it, expired processing leases, a waiting patch, or WS heartbeat stale >180 s (restarts the listener) |
-| `agent-relay-claim-patch` | 600 s | Claim patch envelopes |
-| supervisor cron (`gateway-relay-poll`) | 5 min | `supervisor-check`; reports to the main chat only on problems. Resubmits held payloads <30 min old; deletes held payloads >24 h old |
+| `agent-relay-claim` | 5 s | `claim-save` (up to 10/pass) + `wake-decision` — wake only when pending exists and no live runner (RELAY_GATEWAY.md §2) |
+| `agent-relay-stuck-chat` | 30 s | Wake the main chat for simple chat >60 s in `1_pending/` (or `2_processing/` >240 s, dead runner). Does **not** check whether a runner looks live — that is how a message stuck behind a ghost runner still gets answered |
+| `agent-relay-watcher` | 10 s | `watcher-tick`: recover stuck `2_processing/` messages, retire phantom runners, post runner stage changes to `report_progress` (RELAY_GATEWAY.md §2) |
+| `agent-relay-watchdog` | 120 s | Silent unless something is wrong (RELAY_GATEWAY.md §2, [SUPERVISOR], and §9) |
+| `agent-relay-claim-patch` | 600 s | Claim patch envelopes (RELAY_GATEWAY.md §4) |
+| supervisor cron (`gateway-relay-poll`) | 5 min | `supervisor-check`; reports only on problems; held-payload rules in RELAY_GATEWAY.md §2 |
 
 `report_progress` failures (404 / network errors) are ignored
 silently and never fail a job. Idle posts have started answering
@@ -140,95 +133,45 @@ Run from the relay root. Full help is in the module docstring
 A runner whose agent died can look alive because its detached
 heartbeat loop (spawned with `setsid`, parent PID 1) keeps touching
 `last_heartbeat`. Heartbeat freshness alone is **not** proof of life.
-The watcher uses three separate predicates; all retire the runner to
-`done`, which makes the orphan loop exit on its next tick.
+The watcher uses three predicates — full definitions in
+RELAY_GATEWAY.md §2 ([PHANTOM RUNNERS + PRODUCTION TRACKING]);
+design rationale and incident history in PIPELINE_V2_SPEC.md §17:
 
-**Wedged** (`_is_wedged_rec`, fix 2026-12-05, incident `244b7549`):
-heartbeat fresh **and** `processing[]` empty **and** the runner still
-holds ≥1 message in `2_processing/` **and** no submit for >120 s.
-Recovery moves its messages back to `1_pending/` (retries += 1) and
-retires it.
+- **Wedged**: heartbeat fresh, `processing[]` empty, still holds
+  ≥1 message in `2_processing/`, no submit for >120 s.
+- **Idle phantom**: state `idle`, holds nothing, heartbeat fresh,
+  `processing[]` empty — plus no submit for >120 s (non-current
+  runner) or >300 s with stale `worker-alive.txt` and no waiter
+  (current runner). A healthy standby is never flagged: its waiter
+  keeps `worker-alive.txt` fresh, and progress age alone never
+  condemns the current runner.
+- **Busy phantom**: state `processing`, `processing[]` non-empty,
+  still holds a message, but no submit and no production-stage
+  touch for >900 s. A false positive costs one recovery
+  (retries += 1); the new runner reuses a `resource_ready` file
+  instead of regenerating.
 
-**Idle phantom** (`_is_idle_phantom_rec`, fix 2026-12-05, incidents
-`925a37bc` / `2804c8f4`): the runner holds **nothing**, so the wedged
-rule cannot see it. Flagged only when **all** of these hold:
+All three retire the runner to `done`, which makes the orphan loop
+exit on its next tick. Idle phantoms count as **not alive**, so
+`live_runners()` / `wake_decision()` stop reporting `runner-on-duty`
+and the claim hook can wake a fresh runner; `watcher_tick()` runs a
+retire pass over runner files even when `2_processing/` is empty.
 
-- state `idle`, heartbeat fresh (<15 s), `processing[]` empty, holds
-  nothing in `2_processing/`;
-- **plus, one of:**
-  - *non-current runner* (uuid ≠ `runner-session.txt`): no submit
-    for >120 s. It can never be the on-duty waiter, so a stale
-    non-current idle file is a leftover. The 120 s grace covers a
-    handover (an old worker finishing a submit still counts).
-  - *current runner*: no submit for >300 s **and**
-    `worker-alive.txt` stale >60 s (the waiter touches it every 5 s)
-    **and** no `wait-for-work.sh` process for it (the worker always
-    passes its uuid as `$2`, so the waiter is attributable).
-
-**Never flagged:** a live idle runner. While it waits, its waiter
-keeps `worker-alive.txt` fresh; while it generates, the message is in
-`processing[]`. A healthy standby sits idle the whole 600 s stay-on
-with old `last_progress_at`, so progress age alone never condemns the
-current runner. `worker-alive.txt` is global, so it is only used as
-supporting evidence that *no* waiter is running, never to blame one
-specific runner.
-
-Integration: idle phantoms count as **not alive** (`_is_alive_rec`),
-so `live_runners()` / `wake_decision()` stop reporting
-`runner-on-duty` for them and the claim hook can wake a fresh runner;
-`list_runners()` infers them as `gone`; `watcher_tick()` runs a
-retire pass over runner files even when `2_processing/` is empty
-(`recover_scan` alone cannot see them — it only iterates messages).
-
-**Busy phantom** (`_is_busy_phantom_rec`, fix 2026-12-05, incident
-`e5c050bf` / `a2b495ca`): the agent died **mid-generation** while
-holding a message in `processing[]`, so neither the wedged rule
-(`processing[]` must be empty) nor the idle rule (state must be
-`idle`) can see it. Flagged only when **all** of these hold:
-
-- state `processing`, heartbeat fresh (<15 s), `processing[]`
-  non-empty, still holds ≥1 message in `2_processing/`;
-- **no activity for >900 s**, where activity is a submit
-  (`last_progress_at`, falling back to `started_at`) **or** a
-  production-stage update on any held message (see below).
-
-The 900 s threshold deliberately exceeds the 10-minute claim lease:
-a live runner generating a long resource touches its production stage
-before every long step (worker spec), so its signal stays fresh
-inside the lease; only a dead agent goes quiet past the lease. A
-false positive costs one recovery (retries += 1) and a re-claim —
-the new runner reuses a `resource_ready` file instead of
-regenerating — never data loss. `list_runners()` infers a busy
-phantom as `stuck`; `recover_message()` retires it at recovery time
-(like the wedged rule — once the messages leave `2_processing/` the
-predicate can no longer see the runner) and reports reason
-`runner-busy-phantom`; the watcher's retire pass covers runners
-whose messages are all pinned and so never move.
-
-**Production tracking** (same fix): every message carries a
-`production` record in its sidecar —
-`{output_dir, stage, updated_at, output_path, size_bytes}` —
-**local only, never posted to the gateway**. `collect` pre-declares
-it (`output_dir` = `~/workspace/your_files/uploads/Relay/<message_id>/`
-for image/video/audio/voice, `null` for pure chat; stage `claimed`).
-The worker calls `relay.py production-update --message-id <id>
---stage <stage> [--output-path <file>] [--output-dir <dir>]` at every
-step and before every long step; stages are `claimed` → `generating`
-→ `resource_ready` (file size recorded) → `uploading` →
-`submitted`/`failed` (the last two are set automatically on submit).
-A re-claimed message is resumed, not restarted, from this record:
-stage `resource_ready` with the file still at `output_path` means
-upload + submit only (`production_reuse_decision`); anything else
-means regenerate. Messages claimed before this fix have no record
-and fall back to the runner's last submit / started_at.
+**Production tracking** (same fix; full rules in RELAY_GATEWAY.md
+§2): every message carries a local-only `production` record in its
+sidecar — `{output_dir, stage, updated_at, output_path, size_bytes}`
+— stages `claimed` → `generating` → `resource_ready` → `uploading`
+→ `submitted`/`failed`. The worker calls `production-update` at
+every step and before every long step; a re-claimed message at
+`resource_ready` with the file still at `output_path` is resumed
+(upload + submit only), not regenerated.
 
 **Pinned message.** `a2b495ca-9576-4eac-9fc4-13ea7dc6a38c` (voice,
 2026-12-05) is pinned by an explicit owner decision (takeover
-refused 12:04 +07): `recover_message()` — the single choke point
-every automatic recovery flows through — always refuses it
+refused 12:04 +07): `recover_message()` always refuses it
 (`pinned-no-recovery`), so it never leaves `2_processing/` by any
 automatic path. The pin does **not** block retiring its dead runner.
-Removal needs an explicit human decision, never a watcher pass.
+Removal needs an explicit human decision.
 
 Signals that an agent is really dead (useful when reading the
 dashboard by hand): no `wait-for-work.sh` process, `worker-alive.txt`
@@ -247,6 +190,13 @@ identical (check with `diff`). Copy `work/wait-for-work.sh` to
 deploying. Live deploy is a deliberate step: never deploy while a
 batch is in flight, and confirm the version line afterwards
 (`relay.py version`).
+
+**Monitoring space.** The live dashboard ("Giám sát Relay") lives in a
+separate repo, https://github.com/phuongdev89/muse-webapp-relay-watcher
+— this helper only links to it. Deploy that repo, then enable the
+scheduled task **Relay watcher** (cron id `giam-sat-relay-refresh`,
+every 5 minutes, action `giam-sat-relay.refreshRelayStatus`) so the
+space refreshes.
 
 **Daily.** Watch the supervisor heartbeat
 (`work/supervisor-heartbeat.json`): WS fresh, all 5 hooks fresh, no
@@ -280,7 +230,8 @@ when their messages have left `2_processing/`). It never touches
 - **Seq 8 is reserved** for the next Gemini-signed patch. Signed
   patches arrive as Ed25519 envelopes, are verified by
   `relay_patch.py` against the owner public key in
-  `config/state.json`, and are applied with a snapshot + tests.
+  `config/state.json` (full channel rules: RELAY_GATEWAY.md §4),
+  and are applied with a snapshot + tests.
 - The `self-test` and `tests/` suites must pass before any commit
   that touches `relay.py`.
 
