@@ -30,7 +30,9 @@ Commands:
   ws-listen        WebSocket client (stdlib only, no external dependency):
                    GET wss://.../functions/v1/ws with x-relay-token +
                    version headers, auto pong, ping every 75s carrying
-                   relay_version/patch_seq, reconnect backoff 1/2/5/15/30s
+                   relay_version/patch_seq/status ("Live" while a runner
+                   is on duty, "Sleep" when none is — see
+                   _ws_ping_payload), reconnect backoff 1/2/5/15/30s
                    + jitter. BELL-ONLY protocol: WS only announces
                    message_available / patch_available (no claim, no
                    params); each bell triggers an HTTP claim_message /
@@ -2439,6 +2441,32 @@ def _ws_on_bell(frame):
         return {"bell": kind, "patch_id": pid, "claimed": (body or {}).get("patch_id")}
     return {"bell": kind, "ignored": "unknown bell type"}
 
+def _ws_ping_payload():
+    """Payload for the WS ping frame (opcode 0x9, every 75s):
+    relay_version/patch_seq plus status: "Live" while at least one
+    runner is effectively on duty, "Sleep" when none is. The status
+    comes from local runner files only (live_runners(): not done,
+    fresh heartbeat, not a wedged/idle-phantom/busy phantom) — NOT
+    from the "sleeping" rule (which also requires no recent wake and
+    a boot-brake window); the ping must reflect exactly "is a runner
+    on duty or not". No agent call, no gateway call; the listener
+    process computes it from disk. This is the channel that tells the
+    gateway we are asleep: report_progress "sleeping" with
+    runner_id=null is rejected 400 invalid_progress, so the ping
+    carries the status instead. Whether the server reads the JSON
+    inside a ping frame is up to the server (Gemini); the ping is
+    otherwise a keepalive. If the runner list cannot be read, say
+    "Sleep" rather than asserting a live runner we cannot verify."""
+    state = load_state()
+    try:
+        status = "Live" if live_runners() else "Sleep"
+    except Exception:
+        status = "Sleep"
+    return {"relay_version": state.get("semver"),
+            "patch_seq": state.get("patch_seq"),
+            "status": status}
+
+
 def ws_listen(duration_seconds=0, with_auth=True):
     """Run the WS listener until duration elapses, a 401/4001 stops it,
     or the process is interrupted. Returns an exit code."""
@@ -2477,10 +2505,8 @@ def ws_listen(duration_seconds=0, with_auth=True):
                     print(json.dumps({"ws": "done", "reason": "duration elapsed"}, ensure_ascii=False))
                     return 0
                 if time.time() - last_ping >= 75:
-                    state = load_state()
                     _ws_send_frame(sock, 0x9, json.dumps(
-                        {"relay_version": state.get("semver"),
-                         "patch_seq": state.get("patch_seq")}).encode())
+                        _ws_ping_payload()).encode())
                     last_ping = time.time()
                 try:
                     fin, opcode, payload = _ws_read_frame(sock)

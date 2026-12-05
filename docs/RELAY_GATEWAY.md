@@ -32,7 +32,9 @@
   x-relay-token, X-Relay-Version, X-Patch-Seq đọc từ state tại thời điểm
   gọi. Chỉ text JSON frames tối đa 1 MiB/frame. Server gửi native WS ping
   mỗi 30s, giữ pong tự động. Client ping mỗi 60-120s kèm
-  relay_version/patch_seq.
+  relay_version/patch_seq/status ("Live" khi đang có runner trực,
+  "Sleep" khi không còn runner nào — từ 2026-12-05; server có đọc
+  JSON trong ping hay không là phía server).
 - Server đẩy: welcome, message ({message, group?}), patch ({patch,
   blocked_by_migration_seq?}), pong, submit_result_ack,
   submit_patch_result_ack, shutting_down, error. Welcome xong server tự
