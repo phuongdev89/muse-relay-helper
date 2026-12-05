@@ -22,7 +22,7 @@ Fix local **không** tăng version (xem *Quy tắc version* bên dưới).
 | `work/wait-for-work.sh` | Vòng chờ stay-on: worker đang trực chờ thêm 10 phút |
 | `config/state.json` | Version, patch seq, recipient, public key của owner (không có token — xem *Bảo mật*) |
 | `config/connector.yaml` | Manifest connector |
-| `docs/` | Spec, prompt worker (rev5), ghi chú connector, nội dung cron, archive |
+| `docs/` | Spec, prompt worker (rev6), ghi chú connector, nội dung cron, archive |
 | `tests/` | Acceptance test pipeline v2 + test heartbeat stay-on |
 
 Các thư mục runtime (`inbox/`, file trạng thái trong `work/`,
@@ -50,8 +50,8 @@ Chi tiết đầy đủ: [docs/GUIDE.vi.md](docs/GUIDE.vi.md).
 ## Cài đặt nhanh
 
 ```bash
-git clone git@github.com:phuongdev89/muse-relay-deploy.git
-cd muse-relay-deploy
+git clone git@github.com:phuongdev89/muse-relay-helper.git
+cd muse-relay-helper
 # Deploy lên đường dẫn live (xem docs/GUIDE.vi.md — cây live ở
 # ~/workspace/agent-relay, bản copy connector ở
 # ~/workspace/custom-connectors/custom.agent-relay/bin/relay.py).

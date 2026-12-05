@@ -124,6 +124,8 @@ Run from the relay root. Full help is in the module docstring
 | `submit-result` | Submit a result (payload file or flags) |
 | `recover --message-id <id>` / `recover-scan` | Recover stuck `2_processing/` messages (`--dry-run` reports only) |
 | `retire-idle-phantoms` | Retire idle-phantom runners to done (`--dry-run` reports only) |
+| `retire-busy-phantoms` | Retire busy-phantom runners to done (`--dry-run` reports only) |
+| `production-update --message-id <id> --stage <stage>` | Record a production stage transition in the message sidecar (local only) |
 | `runner-status --action create\|set\|heartbeat\|list\|delete\|alive` | Manage runner files |
 | `heartbeat --runner-id <uuid>` | Background heartbeat loop (10 s) |
 | `wake-decision` / `stuck-scan` / `watcher-tick` | Hook entry points (read-only except `watcher-tick`) |
@@ -131,14 +133,14 @@ Run from the relay root. Full help is in the module docstring
 | `prune-retention` | Delete >7 d responded/failed and >24 h dead runner files |
 | `handle-command` | Handle a claimed `stop`/`new` message in code |
 | `version` / `usage` | Local version JSON; subscription usage |
-| `self-test` | Built-in acceptance suite (24 cases, no network) |
+| `self-test` | Built-in acceptance suite (26 cases, no network) |
 
-## 5. The watcher: wedged vs idle phantom
+## 5. The watcher: wedged vs idle phantom vs busy phantom
 
 A runner whose agent died can look alive because its detached
 heartbeat loop (spawned with `setsid`, parent PID 1) keeps touching
 `last_heartbeat`. Heartbeat freshness alone is **not** proof of life.
-The watcher uses two separate predicates; both retire the runner to
+The watcher uses three separate predicates; all retire the runner to
 `done`, which makes the orphan loop exit on its next tick.
 
 **Wedged** (`_is_wedged_rec`, fix 2026-12-05, incident `244b7549`):
@@ -177,6 +179,56 @@ so `live_runners()` / `wake_decision()` stop reporting
 `list_runners()` infers them as `gone`; `watcher_tick()` runs a
 retire pass over runner files even when `2_processing/` is empty
 (`recover_scan` alone cannot see them — it only iterates messages).
+
+**Busy phantom** (`_is_busy_phantom_rec`, fix 2026-12-05, incident
+`e5c050bf` / `a2b495ca`): the agent died **mid-generation** while
+holding a message in `processing[]`, so neither the wedged rule
+(`processing[]` must be empty) nor the idle rule (state must be
+`idle`) can see it. Flagged only when **all** of these hold:
+
+- state `processing`, heartbeat fresh (<15 s), `processing[]`
+  non-empty, still holds ≥1 message in `2_processing/`;
+- **no activity for >900 s**, where activity is a submit
+  (`last_progress_at`, falling back to `started_at`) **or** a
+  production-stage update on any held message (see below).
+
+The 900 s threshold deliberately exceeds the 10-minute claim lease:
+a live runner generating a long resource touches its production stage
+before every long step (worker spec), so its signal stays fresh
+inside the lease; only a dead agent goes quiet past the lease. A
+false positive costs one recovery (retries += 1) and a re-claim —
+the new runner reuses a `resource_ready` file instead of
+regenerating — never data loss. `list_runners()` infers a busy
+phantom as `stuck`; `recover_message()` retires it at recovery time
+(like the wedged rule — once the messages leave `2_processing/` the
+predicate can no longer see the runner) and reports reason
+`runner-busy-phantom`; the watcher's retire pass covers runners
+whose messages are all pinned and so never move.
+
+**Production tracking** (same fix): every message carries a
+`production` record in its sidecar —
+`{output_dir, stage, updated_at, output_path, size_bytes}` —
+**local only, never posted to the gateway**. `collect` pre-declares
+it (`output_dir` = `~/workspace/your_files/uploads/Relay/<message_id>/`
+for image/video/audio/voice, `null` for pure chat; stage `claimed`).
+The worker calls `relay.py production-update --message-id <id>
+--stage <stage> [--output-path <file>] [--output-dir <dir>]` at every
+step and before every long step; stages are `claimed` → `generating`
+→ `resource_ready` (file size recorded) → `uploading` →
+`submitted`/`failed` (the last two are set automatically on submit).
+A re-claimed message is resumed, not restarted, from this record:
+stage `resource_ready` with the file still at `output_path` means
+upload + submit only (`production_reuse_decision`); anything else
+means regenerate. Messages claimed before this fix have no record
+and fall back to the runner's last submit / started_at.
+
+**Pinned message.** `a2b495ca-9576-4eac-9fc4-13ea7dc6a38c` (voice,
+2026-12-05) is pinned by an explicit owner decision (takeover
+refused 12:04 +07): `recover_message()` — the single choke point
+every automatic recovery flows through — always refuses it
+(`pinned-no-recovery`), so it never leaves `2_processing/` by any
+automatic path. The pin does **not** block retiring its dead runner.
+Removal needs an explicit human decision, never a watcher pass.
 
 Signals that an agent is really dead (useful when reading the
 dashboard by hand): no `wait-for-work.sh` process, `worker-alive.txt`
@@ -235,7 +287,7 @@ when their messages have left `2_processing/`). It never touches
 ## 9. Testing
 
 ```bash
-python3 relay.py self-test                    # 24 cases, no network
+python3 relay.py self-test                    # 26 cases, no network
 python3 tests/test-pipeline-v2.py             # 11 acceptance tests, fake gateway
 python3 tests/test-wait-heartbeat-20261205.py # 11 tests, real wait-for-work.sh
 ```

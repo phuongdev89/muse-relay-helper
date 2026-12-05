@@ -22,7 +22,7 @@ Local fixes do **not** bump the version (see *Versioning* below).
 | `work/wait-for-work.sh` | Stay-on waiter: the on-duty worker's 10-minute wait loop |
 | `config/state.json` | Version, patch sequence, recipient, owner public key (no token — see *Security*) |
 | `config/connector.yaml` | Connector manifest |
-| `docs/` | Spec, worker prompt (rev5), connector notes, cron bodies, archive |
+| `docs/` | Spec, worker prompt (rev6), connector notes, cron bodies, archive |
 | `tests/` | Pipeline v2 acceptance tests + stay-on heartbeat tests |
 
 Runtime directories (`inbox/`, `work/` state files, `patches/`,
@@ -50,8 +50,8 @@ Full details: [docs/GUIDE.md](docs/GUIDE.md).
 ## Quickstart
 
 ```bash
-git clone git@github.com:phuongdev89/muse-relay-deploy.git
-cd muse-relay-deploy
+git clone git@github.com:phuongdev89/muse-relay-helper.git
+cd muse-relay-helper
 # Deploy to the live paths (see docs/GUIDE.md — the live tree lives at
 # ~/workspace/agent-relay and the connector copy at
 # ~/workspace/custom-connectors/custom.agent-relay/bin/relay.py).

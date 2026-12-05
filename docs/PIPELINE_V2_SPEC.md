@@ -5,7 +5,7 @@
 - **Tác giả thiết kế:** Phương (đề xuất tối 2026-12-04) + Phú (review, chỉnh 5 điểm)
 - **Phạm vi:** chỉ luồng tin nhắn (message) của Relay Gateway 2.0.2. Hàng đợi patch
   (`patches/inbox`, hook `agent-relay-claim-patch` poll 600s) giữ nguyên, không đụng.
-- **Tài liệu liên quan:** `RELAY_GATEWAY_PROMPT_rev5.md` (luật hiện hành),
+- **Tài liệu liên quan:** `RELAY_GATEWAY_PROMPT_rev6.md` (luật hiện hành),
   `archive/PROGRESS_STATUS_SPEC.md` (spec report_progress 2/12, đã bị bỏ),
   `~/hooks/definitions/agent-relay-claim.json` (prompt worker hiện tại),
   `~/hooks/scripts/agent-relay-claim.sh` (hook claim poll 5s).

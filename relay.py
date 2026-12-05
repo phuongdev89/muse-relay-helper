@@ -131,10 +131,15 @@ Commands:
                    last_runner. Prints {"collected": [...]}. Files that
                    vanished (another runner collected first) are skipped
                    silently. Replaces `acquire` (removed in 2.0.3).
+                   (Fix 2026-12-05: also pre-declares each message's
+                   production record — output dir + stage claimed — so
+                   the watcher can track production; an existing record
+                   is never clobbered on re-collect.)
   recover          (2.0.3) Recover one stuck 2_processing/ message: runner
                    dead/missing -> back to 1_pending (retries += 1) or to
                    0_exception/ when retries > 3 or no last_runner; live
-                   runner -> refused. --dry-run reports only.
+                   runner -> refused; pinned message -> always refused,
+                   never moved. --dry-run reports only.
   recover-scan     (2.0.3) Recover every stuck message in 2_processing/
                    (used by the watcher hook). --dry-run reports only.
   retire-idle-phantoms
@@ -143,6 +148,23 @@ Commands:
                    files directly (recover-scan cannot see idle phantoms:
                    they hold no 2_processing/ message). --dry-run reports
                    only.
+  retire-busy-phantoms
+                   (Fix 2026-12-05) Retire every busy-phantom runner to
+                   done so its orphaned heartbeat loop exits: a processing
+                   runner with a fresh heartbeat holding messages but no
+                   submit or production update past the 900s threshold
+                   (agent died mid-generation). Its messages are
+                   recovered separately by recover-scan; pinned messages
+                   stay in 2_processing/. --dry-run reports only.
+  production-update
+                   (Fix 2026-12-05) Record a production stage transition
+                   for one message in its sidecar (LOCAL ONLY, never
+                   posted to the gateway): --stage claimed|generating|
+                   resource_ready|uploading|submitted|failed, plus
+                   --output-path (the produced file; at resource_ready
+                   its size is recorded) and --output-dir. The worker
+                   calls this at every step and BEFORE every long step.
+                   Prints the updated production record.
   runner-status    (2.0.3) Manage runner/<uuid>.json status files:
                    --action create|set|heartbeat|list|delete|alive.
                    create writes state=booting, resets turn-count.txt and
@@ -177,13 +199,17 @@ Commands:
                    any running batch, and 2_processing/ messages >240s old
                    whose runner is dead.
   watcher-tick     (2.0.3) One watcher pass: recover-scan, retire idle-phantom
-                   runners, then post runner status changes to report_progress
-                   (on change + every 60s while processing; sleeping when no
-                   live runner and no recent wake). Never fails on report
-                   errors. (Fix 2026-12-05: idle phantoms — agent dead in
-                   stay-on, orphaned heartbeat loop still fresh — are
-                   retired to done so the claim hook can wake a fresh
-                   runner instead of reporting runner-on-duty forever.)
+                   and busy-phantom runners, then post runner status changes
+                   to report_progress (on change + every 60s while processing;
+                   sleeping when no live runner and no recent wake). Never
+                   fails on report errors. (Fix 2026-12-05: idle phantoms —
+                   agent dead in stay-on, orphaned heartbeat loop still
+                   fresh — are retired to done so the claim hook can wake a
+                   fresh runner instead of reporting runner-on-duty forever.
+                   Busy phantoms — agent dead mid-generation holding a
+                   message — are retired the same way; their messages go
+                   back to 1_pending/ for a new runner, which reuses a
+                   resource_ready file instead of regenerating.)
   fail-safety      Safety fallback: read ONLY the sidecar metadata and
                    submit status failed / error safety_check_failed with
                    output {"file_paths": [], "notes": null, "text": null}.
@@ -248,6 +274,37 @@ IDLE_PHANTOM_CURRENT_NO_PROGRESS_SECS = 300  # idle phantom, current runner:
 IDLE_PHANTOM_WORKER_ALIVE_STALE_SECS = 60  # worker-alive.txt untouched this
                                # long = no stay-on waiter alive (the waiter
                                # touches it every 5s)
+BUSY_PHANTOM_NO_PROGRESS_SECS = 900  # busy phantom (fix 2026-12-05,
+                               # incident e5c050bf/a2b495ca — agent died
+                               # MID-GENERATION holding a message in
+                               # processing[]): a processing runner with a
+                               # fresh heartbeat, a non-empty processing[]
+                               # and >=1 held 2_processing/ message, but no
+                               # submit AND no production-stage update for
+                               # this long = dead. 900s deliberately
+                               # exceeds the 10-minute claim lease: a live
+                               # runner generating a long resource touches
+                               # its production stage before every long
+                               # step (worker spec), so its signal stays
+                               # fresh inside the lease; only a dead agent
+                               # goes quiet past the lease.
+PRODUCTION_STAGES = ("claimed", "generating", "resource_ready",
+                     "uploading", "submitted", "failed")
+RESOURCE_ACTIONS = ("image", "video", "audio", "voice")
+                               # actions whose claim pre-declares an output
+                               # dir (see _init_production_record). A chat
+                               # message that turns out to need a file sets
+                               # its output dir later via production-update.
+PINNED_NO_RECOVERY_MESSAGES = frozenset({
+    # 2026-12-05 12:04 +07: Phương REFUSED the takeover for this voice
+    # message — NEVER auto-recover, auto-submit or auto-upload it.
+    # The pin blocks the MESSAGE from leaving 2_processing/ by any
+    # automatic path (see recover_message). It does NOT block retiring
+    # its dead runner: the runner is a busy phantom and its orphaned
+    # heartbeat loop must still exit. Removal needs an explicit human
+    # decision, never a watcher pass.
+    "a2b495ca-9576-4eac-9fc4-13ea7dc6a38c",
+})
 BOOT_BRAKE_SECS = 240           # do not re-wake the same batch within this (§6.1)
 WAKE_THROTTLE_SECS = 120        # per-message wake throttle (kept from 2.0.2)
 BURST_WINDOW_SECS = 60          # burst suppression after any wake (kept)
@@ -466,7 +523,102 @@ def collect_batch(runner_id):
             collected.append(mid)
     if collected:
         set_runner_state(runner_id, state="processing", processing=collected)
+        for mid in collected:
+            _init_production_record(mid)
     return collected
+
+# ---------- production tracking (fix 2026-12-05, incident e5c050bf) ----------
+# A message's production record lives in its sidecar under "production"
+# and is LOCAL ONLY — it is never posted to the gateway (Phương,
+# 2026-12-05: status updates are for the watcher to read). It records
+# WHERE the produced resource will live and HOW FAR production got, so
+# the watcher can tell a live generator from a busy phantom, and a
+# recovery runner can pick up exactly where the dead one stopped
+# (reuse a resource_ready file, regenerate otherwise) instead of
+# guessing. Shape:
+#   {"output_dir": "<abs dir for this message's files>" | None,
+#    "stage": "claimed"|"generating"|"resource_ready"|"uploading"|
+#             "submitted"|"failed",
+#    "updated_at": "<ISO UTC of the last stage touch>",
+#    "output_path": "<abs path of the produced file>" | None,
+#    "size_bytes": <int> | None}
+
+def _init_production_record(mid):
+    """Pre-declare a claimed message's production record at collect
+    time (pending -> processing). Resource actions get their output dir
+    up front (RELAY_LOCAL_ROOT/<message_id>); pure chat gets None and
+    sets it later via production-update when it turns out to need a
+    file. Never clobbers an existing record: a re-collected message
+    (recovered after a phantom death) keeps the record its first
+    runner wrote, so the new runner can reuse it."""
+    meta = read_meta(mid) or {}
+    if meta.get("production"):
+        return meta["production"]
+    action = meta.get("action")
+    prod = {"output_dir": (str(RELAY_LOCAL_ROOT / mid)
+                           if action in RESOURCE_ACTIONS else None),
+            "stage": "claimed",
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "output_path": None, "size_bytes": None}
+    update_meta(mid, production=prod)
+    return prod
+
+def production_update(mid, stage, output_path=None, output_dir=None):
+    """Record a production stage transition in the message sidecar.
+    The worker calls this at every step (and BEFORE every long step,
+    so updated_at stays fresh while it generates). output_path, when
+    given, also sets output_dir to its parent unless output_dir is
+    given explicitly; at resource_ready the file size is recorded
+    (None when the file is not on disk yet). Returns {"ok": ...}."""
+    if stage not in PRODUCTION_STAGES:
+        return {"ok": False, "error": f"unknown stage: {stage}"}
+    folder, _p, _m = find_message(mid)
+    if folder is None:
+        return {"ok": False, "error": "message not found"}
+    meta = read_meta(mid) or {}
+    prod = dict(meta.get("production") or {})
+    if output_dir is not None:
+        prod["output_dir"] = output_dir
+    if output_path is not None:
+        prod["output_path"] = output_path
+        if output_dir is None:
+            try:
+                prod["output_dir"] = str(Path(output_path).parent)
+            except Exception:
+                pass
+        if stage == "resource_ready":
+            try:
+                prod["size_bytes"] = Path(output_path).stat().st_size
+            except Exception:
+                prod["size_bytes"] = None
+    prod["stage"] = stage
+    prod["updated_at"] = datetime.now(timezone.utc).isoformat()
+    update_meta(mid, production=prod)
+    return {"ok": True, "message_id": mid, "production": prod}
+
+def production_reuse_decision(mid):
+    """For a re-claimed message: reuse the already-produced resource
+    ({"reuse": True, "output_path": ...} — the new runner only uploads
+    + submits, never regenerates) when the production record says
+    resource_ready AND the file still exists at output_path; otherwise
+    {"reuse": False, "reason": ...} and the new runner regenerates
+    from scratch. Never raises; a missing record or file means
+    regenerate."""
+    meta = read_meta(mid) or {}
+    prod = meta.get("production") or {}
+    if prod.get("stage") != "resource_ready":
+        return {"reuse": False, "reason": f"stage={prod.get('stage')}",
+                "output_path": prod.get("output_path")}
+    path = prod.get("output_path")
+    if not path:
+        return {"reuse": False, "reason": "no-output-path", "output_path": None}
+    try:
+        if Path(path).is_file():
+            return {"reuse": True, "reason": "resource-ready-file-exists",
+                    "output_path": path, "size_bytes": prod.get("size_bytes")}
+    except Exception:
+        pass
+    return {"reuse": False, "reason": "output-file-missing", "output_path": path}
 
 def hold_files(msg_id, reason):
     HELD_DIR.mkdir(parents=True, exist_ok=True)
@@ -752,26 +904,99 @@ def is_runner_idle_phantom(uuid):
     """True when the runner is an idle phantom (see _is_idle_phantom_rec)."""
     return _is_idle_phantom_rec(read_runner(uuid))
 
+def _production_update_age_s(mid):
+    """Seconds since a message's production stage was last touched, or
+    None when it has no production record / unparseable timestamp."""
+    meta = read_meta(mid) or {}
+    prod = meta.get("production") or {}
+    upd = prod.get("updated_at")
+    try:
+        dt = datetime.fromisoformat(str(upd)) if upd else None
+    except Exception:
+        dt = None
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - dt).total_seconds()
+
+def _is_busy_phantom_rec(rec):
+    """Busy-phantom predicate on an already-read runner record (fix
+    2026-12-05, incident e5c050bf / a2b495ca): the agent died
+    MID-GENERATION while holding a message in processing[], so neither
+    the wedged rule (processing[] must be empty) nor the idle-phantom
+    rule (state must be idle) can see it — both assume 'a message in
+    processing[] means the runner is working'. Busy phantom = state
+    processing AND heartbeat fresh AND processing[] non-empty AND the
+    runner still holds >=1 message in 2_processing/ AND no activity
+    for more than BUSY_PHANTOM_NO_PROGRESS_SECS, where activity is a
+    submit (last_progress_at, falling back to started_at) or a
+    production-stage update on any held message. Messages with no
+    production record (claimed before this fix) fall back to the
+    runner's last submit / started_at alone.
+    The 900s threshold deliberately exceeds the 10-minute claim
+    lease: a live runner generating a long resource touches its
+    production stage before every long step (worker spec), so its
+    signal stays fresh inside the lease; only a dead agent goes
+    quiet past the lease. A false positive costs one recovery
+    (retries += 1) and a re-claim — the new runner reuses a
+    resource_ready file instead of regenerating — never data loss.
+    Pinned messages (PINNED_NO_RECOVERY_MESSAGES) still count here:
+    the pin blocks the MESSAGE from leaving 2_processing/ (see
+    recover_message), never the retirement of its dead runner."""
+    if rec is None:
+        return False
+    if rec.get("state") != "processing":
+        return False
+    age = _heartbeat_age_s(rec)
+    if age is None or age >= HEARTBEAT_STALE_SECS:
+        return False
+    if not rec.get("processing"):
+        return False
+    uuid = rec.get("uuid")
+    held = [mid for mid in _ids_in_folder(FOLDER_PROCESSING)
+            if (read_meta(mid) or {}).get("last_runner") == uuid]
+    if not held:
+        return False
+    ages = []
+    since_submit = _runner_last_progress_s(rec)
+    if since_submit is not None:
+        ages.append(since_submit)
+    for mid in held:
+        prod_age = _production_update_age_s(mid)
+        if prod_age is not None:
+            ages.append(prod_age)
+    if not ages:
+        return False
+    return min(ages) > BUSY_PHANTOM_NO_PROGRESS_SECS
+
+def is_runner_busy_phantom(uuid):
+    """True when the runner is a busy phantom (see _is_busy_phantom_rec)."""
+    return _is_busy_phantom_rec(read_runner(uuid))
+
 def _is_alive_rec(rec):
     """Effectively-alive predicate on an already-read runner record:
-    not done, heartbeat fresh, and not wedged and not an idle phantom."""
+    not done, heartbeat fresh, and not wedged, not an idle phantom
+    and not a busy phantom."""
     if rec is None or rec.get("state") == "done":
         return False
     age = _heartbeat_age_s(rec)
     if age is None or age >= HEARTBEAT_STALE_SECS:
         return False
-    return not _is_wedged_rec(rec) and not _is_idle_phantom_rec(rec)
+    return (not _is_wedged_rec(rec) and not _is_idle_phantom_rec(rec)
+            and not _is_busy_phantom_rec(rec))
 
 def is_runner_alive(uuid):
-    """Alive = not done, heartbeat fresh, and not wedged (phantom) and
-    not an idle phantom. A wedged or idle-phantom runner's agent is gone
-    even though its heartbeat loop still ticks, so it counts as dead for
-    recovery, wake, and status."""
+    """Alive = not done, heartbeat fresh, and not wedged (phantom), not
+    an idle phantom and not a busy phantom. A wedged, idle-phantom or
+    busy-phantom runner's agent is gone even though its heartbeat loop
+    still ticks, so it counts as dead for recovery, wake, and status."""
     return _is_alive_rec(read_runner(uuid))
 
 def live_runners():
     """Runner records that are effectively alive: not done, fresh
-    heartbeat, and not wedged (phantom) and not an idle phantom."""
+    heartbeat, and not wedged (phantom), not an idle phantom and not a
+    busy phantom."""
     out = []
     d = _runner_dir()
     if not d.is_dir():
@@ -791,7 +1016,9 @@ def list_runners():
     booting/processing -> stuck; idle with a stale heartbeat -> gone
     (nothing in flight, just needs cleanup); an idle phantom (fresh
     heartbeat but no agent behind it, see _is_idle_phantom_rec) -> gone
-    as well; done stays done. Sleeping is
+    as well; a busy phantom (processing with a fresh heartbeat but no
+    submit or production update past the lease, see
+    _is_busy_phantom_rec) -> stuck; done stays done. Sleeping is
     a system state: no live runner and no wake in the last 240s. Note the
     sleeping rule reads 'no LIVE runner file' rather than the spec's
     literal 'no runner file at all': dead files are retained 24h (§11),
@@ -828,12 +1055,13 @@ def list_runners():
             "gone": [r["uuid"] for r in gone],
             "sleeping": sleeping}
 
-def note_submit_done(runner_id, message_id):
+def note_submit_done(runner_id, message_id, status="done"):
     """After a successful submit via a worker CLI: count the turn
     (wait-for-work.sh rotates on turn-count.txt), bump submitted_count,
     drop the message from processing[], and record last_progress_at
     (wedge detection: a runner idle-handed long after its last progress
-    is a phantom). No-op without a runner id."""
+    is a phantom). Also closes the message's production record (stage
+    submitted/failed, LOCAL only). No-op without a runner id."""
     if not runner_id:
         return False
     with _runner_lock():
@@ -845,6 +1073,10 @@ def note_submit_done(runner_id, message_id):
         rec["last_heartbeat"] = datetime.now(timezone.utc).isoformat()
         rec["last_progress_at"] = datetime.now(timezone.utc).isoformat()
         _write_json_atomic(_runner_file(runner_id), rec)
+    try:
+        production_update(message_id, "submitted" if status == "done" else "failed")
+    except Exception:
+        pass
     try:
         cur = int((TURN_COUNT_FILE.read_text(encoding="utf-8") or "0").strip() or 0)
     except Exception:
@@ -883,9 +1115,10 @@ def heartbeat_loop(uuid):
         time.sleep(10)
 
 def _retire_phantom_runner(uuid):
-    """Set a phantom (wedged or idle) runner to done so its orphaned
-    heartbeat loop exits on its next tick. A merely dead runner's loop is
-    already gone, so this is only called for phantom runners. Best-effort."""
+    """Set a phantom (wedged, idle or busy) runner to done so its
+    orphaned heartbeat loop exits on its next tick. A merely dead
+    runner's loop is already gone, so this is only called for phantom
+    runners. Best-effort."""
     try:
         set_runner_state(uuid, state="done")
     except Exception:
@@ -897,20 +1130,46 @@ def _retire_wedged_runner(uuid):
     gone, so this is only called for wedged runners. Best-effort."""
     _retire_phantom_runner(uuid)
 
+def _retire_busy_phantom_runner(uuid):
+    """Set a busy-phantom runner to done so its orphaned heartbeat loop
+    exits on its next tick. Best-effort. (Why here as well as in the
+    watcher's retire pass: recover_scan moves the runner's messages
+    first, and once they leave 2_processing/ the busy-phantom
+    predicate can no longer see the runner — it would come back as a
+    processing runner holding nothing. Retiring at recovery time, like
+    the wedged rule does, closes that hole. The retire pass still
+    covers runners whose messages are all pinned and so never move.)"""
+    _retire_phantom_runner(uuid)
+
 def recover_message(mid, dry_run=False):
     """Recover one stuck 2_processing/ message (spec §8.2). Runner
     dead/missing -> back to 1_pending (retries += 1), or to 0_exception/
-    when retries > 3 or no last_runner. A wedged (phantom) runner counts
-    as dead: its messages are recovered the same way, and the runner is
-    retired (state done) so its orphaned heartbeat loop exits. Live
-    runner -> refused. Dry-run reports what would happen without moving
-    anything (and never retires the runner)."""
+    when retries > 3 or no last_runner. A wedged or busy (phantom)
+    runner counts as dead: its messages are recovered the same way,
+    and the runner is retired here (state done) so its orphaned
+    heartbeat loop exits — retiring at recovery time matters, because
+    once the messages leave 2_processing/ the busy-phantom predicate
+    can no longer see the runner. The watcher's retire pass covers
+    runners whose messages are all pinned and so never move. Live
+    runner -> refused. Pinned message (see
+    PINNED_NO_RECOVERY_MESSAGES) -> always refused, never moved.
+    Dry-run reports what would happen without moving anything (and
+    never retires the runner)."""
     folder, _p, _m = find_message(mid)
     if folder != FOLDER_PROCESSING:
         return {"message_id": mid, "recovered": False,
                 "reason": f"not-in-2_processing ({folder})"}
     meta = read_meta(mid) or {}
     runner = meta.get("last_runner")
+    if mid in PINNED_NO_RECOVERY_MESSAGES:
+        # Pinned by an explicit human decision (Phương, 2026-12-05):
+        # this message NEVER leaves 2_processing/ by any automatic
+        # path — not by recover, not by retry-exceeded, not by
+        # no-runner. Only a human acts on it. The pin is checked here,
+        # in the single choke point every automatic recovery flows
+        # through, so no watcher/supervisor pass can move it.
+        return {"message_id": mid, "recovered": False,
+                "reason": "pinned-no-recovery", "runner": runner}
     if not runner:
         if dry_run:
             return {"message_id": mid, "recovered": False, "reason": "no-runner",
@@ -919,6 +1178,7 @@ def recover_message(mid, dry_run=False):
         return {"message_id": mid, "recovered": True, "dest": FOLDER_EXCEPTION,
                 "reason": "no-runner"}
     wedged = is_runner_wedged(runner)
+    busy = is_runner_busy_phantom(runner)
     if is_runner_alive(runner):
         return {"message_id": mid, "recovered": False, "reason": "runner-alive",
                 "runner": runner}
@@ -931,6 +1191,8 @@ def recover_message(mid, dry_run=False):
                      failed_reason="retry_exceeded")
         if wedged:
             _retire_wedged_runner(runner)
+        if busy:
+            _retire_busy_phantom_runner(runner)
         return {"message_id": mid, "recovered": True, "dest": FOLDER_EXCEPTION,
                 "reason": "retry-exceeded", "retries": retries, "runner": runner}
     if dry_run:
@@ -939,8 +1201,11 @@ def recover_message(mid, dry_run=False):
     move_message(mid, FOLDER_PENDING, retries=retries, last_runner=None)
     if wedged:
         _retire_wedged_runner(runner)
+    if busy:
+        _retire_busy_phantom_runner(runner)
     return {"message_id": mid, "recovered": True, "dest": FOLDER_PENDING,
-            "reason": "runner-wedged" if wedged else "runner-dead",
+            "reason": ("runner-busy-phantom" if busy
+                       else "runner-wedged" if wedged else "runner-dead"),
             "retries": retries, "runner": runner}
 
 def recover_scan(dry_run=False):
@@ -977,6 +1242,36 @@ def retire_idle_phantoms(dry_run=False):
             continue
         _retire_phantom_runner(uuid)
         retired.append({"runner": uuid, "retired": True, "reason": "idle-phantom"})
+    return retired
+
+def retire_busy_phantoms(dry_run=False):
+    """Retire every busy-phantom runner (state done) so its orphaned
+    heartbeat loop exits on its next tick. Scans runner files directly:
+    the runner is condemned by the busy-phantom predicate (processing,
+    fresh heartbeat, holding messages, no submit or production update
+    past the lease), not by any single message. Its messages are
+    recovered separately by recover_scan — pinned messages stay in
+    2_processing/ (see recover_message). Live runners are never
+    touched (the predicate excludes them). Dry-run reports what would
+    happen without changing anything."""
+    retired = []
+    d = _runner_dir()
+    if not d.is_dir():
+        return retired
+    for f in sorted(d.glob("*.json")):
+        try:
+            rec = json.loads(f.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        uuid = rec.get("uuid")
+        if not uuid or not _is_busy_phantom_rec(rec):
+            continue
+        if dry_run:
+            retired.append({"runner": uuid, "retired": False,
+                            "reason": "busy-phantom", "would_retire": True})
+            continue
+        _retire_phantom_runner(uuid)
+        retired.append({"runner": uuid, "retired": True, "reason": "busy-phantom"})
     return retired
 
 def report_progress(runner_id, stage, message_id=None, claim_id=None,
@@ -1102,7 +1397,8 @@ def wake_decision():
 def stuck_scan():
     """Messages the stuck-chat fast path should escalate (read-only):
     1_pending/ chat >60s old outside any running batch, and 2_processing/
-    messages >240s old whose runner is dead or wedged (phantom)."""
+    messages >240s old whose runner is dead or a phantom (wedged, idle
+    or busy)."""
     now = time.time()
     runner_files = list(_runner_dir().glob("*.json")) if _runner_dir().is_dir() else []
     last_wake = _read_wake_stamp("last_wake_any.txt")
@@ -1154,12 +1450,14 @@ def stuck_scan():
 
 def watcher_tick():
     """One watcher pass (hook polls every 10s): recover stuck messages,
-    retire idle-phantom runners, then post runner status changes to
-    report_progress (on change, plus a 60s re-post while processing;
-    sleeping when no live runner and no recent wake). Report failures
-    never raise and never fail the pass."""
+    retire idle-phantom and busy-phantom runners, then post runner
+    status changes to report_progress (on change, plus a 60s re-post
+    while processing; sleeping when no live runner and no recent wake).
+    Report failures never raise and never fail the pass. Recovery runs
+    first so a phantom runner's messages are back in 1_pending/ before
+    the runner itself is retired (pinned messages are never moved)."""
     out = {"recovered": [], "skipped": [], "retired_idle_phantoms": [],
-           "reported": [], "sleeping": False}
+           "retired_busy_phantoms": [], "reported": [], "sleeping": False}
     try:
         scan = recover_scan()
         out["recovered"] = scan["recovered"]
@@ -1170,6 +1468,10 @@ def watcher_tick():
         out["retired_idle_phantoms"] = retire_idle_phantoms()
     except Exception as e:
         out["retire_error"] = str(e)
+    try:
+        out["retired_busy_phantoms"] = retire_busy_phantoms()
+    except Exception as e:
+        out["retire_busy_error"] = str(e)
     state_path = HOOK_STATE_DIR / "watcher-last-report.json"
     last = {}
     try:
@@ -2312,7 +2614,7 @@ def do_fail_safety(meta_file, dry_run=False, runner_id=None):
         return 0, payload
     ok, status, body, _n = submit_with_reclaim(payload)
     if ok:
-        note_submit_done(runner_id, msg_id)
+        note_submit_done(runner_id, msg_id, "failed")
         cleanup_after_submit(msg_id, status="failed", failed_reason="safety_check_failed")
         return 0, body
     reason = (f"safety_check_failed submit failed: HTTP {status} "
@@ -3024,6 +3326,194 @@ def self_test():
             shutil.rmtree(tmp, ignore_errors=True)
     except Exception as e:
         results["phantom-idle"] = {"ok": False, "detail": str(e)}
+    # 14d. busy-phantom detection (fix 2026-12-05, incident e5c050bf /
+    # a2b495ca): a processing runner with a fresh heartbeat that holds a
+    # 2_processing/ message but has not submitted or touched its
+    # production stage for >900s is dead mid-generation — neither the
+    # wedged rule (processing[] must be empty) nor the idle rule (state
+    # must be idle) can see it. A live generator (fresh production
+    # update) or a runner that submitted seconds ago is never flagged.
+    # Recovery returns the message to 1_pending/ (retries += 1) with
+    # its production record intact; the pinned message is never moved,
+    # though its dead runner is still retired.
+    try:
+        import uuid
+        g = globals()
+        saved = {k: g[k] for k in ("INBOX_DIR", "WORK_DIR", "PROCESSING_HELD_DIR",
+                                   "RUNNER_SESSION_FILE", "HEARTBEAT_FILE", "TURN_COUNT_FILE",
+                                   "HOOK_STATE_DIR")}
+        tmp = Path(tempfile.mkdtemp())
+        g["INBOX_DIR"] = tmp / "inbox"
+        g["WORK_DIR"] = tmp / "work"
+        g["PROCESSING_HELD_DIR"] = tmp / "processing" / "held"
+        g["RUNNER_SESSION_FILE"] = tmp / "work" / "runner-session.txt"
+        g["HEARTBEAT_FILE"] = tmp / "work" / "worker-alive.txt"
+        g["TURN_COUNT_FILE"] = tmp / "work" / "turn-count.txt"
+        g["HOOK_STATE_DIR"] = tmp / "hook-state"
+        g["INBOX_DIR"].mkdir(parents=True)
+        g["WORK_DIR"].mkdir(parents=True)
+        g["HOOK_STATE_DIR"].mkdir(parents=True)
+        try:
+            def _busy_fixture(mid, progress_age_s, stage_age_s=None, stage="generating"):
+                claim = {"message": {"id": mid, "claim_id": "c", "action": "image",
+                                     "params": {"prompt": "x", "thread_id": None},
+                                     "claim_expires_at": "2099-01-01T00:00:00+00:00"}}
+                write_inbox_atomic(claim)
+                rid = str(uuid.uuid4())
+                create_runner(rid)
+                move_message(mid, FOLDER_PROCESSING, last_runner=rid)
+                set_runner_state(rid, state="processing", processing=[mid],
+                                 submitted_count=1)
+                rec = read_runner(rid)
+                rec["last_progress_at"] = (datetime.now(timezone.utc)
+                                           - timedelta(seconds=progress_age_s)).isoformat()
+                _write_json_atomic(_runner_file(rid), rec)
+                if stage_age_s is not None:
+                    prod = (read_meta(mid) or {}).get("production") or {}
+                    prod["stage"] = stage
+                    prod["updated_at"] = (datetime.now(timezone.utc)
+                                          - timedelta(seconds=stage_age_s)).isoformat()
+                    update_meta(mid, production=prod)
+                return rid
+            # Ghost: no submit for 1000s, no production record at all.
+            mid_ghost = str(uuid.uuid4())
+            ghost = _busy_fixture(mid_ghost, 1000)
+            ok_ghost = (is_runner_busy_phantom(ghost)
+                        and not is_runner_wedged(ghost)
+                        and not is_runner_idle_phantom(ghost)
+                        and not is_runner_alive(ghost))
+            inferred = [r for r in list_runners()["runners"]
+                        if r["uuid"] == ghost]
+            ok_inf = inferred and inferred[0]["inferred"] == "stuck"
+            dry = retire_busy_phantoms(dry_run=True)
+            ok_dry = (any(d.get("runner") == ghost and d.get("would_retire") for d in dry)
+                      and read_runner(ghost).get("state") == "processing")
+            retired = retire_busy_phantoms()
+            ok_ret = (any(d.get("runner") == ghost and d.get("retired") for d in retired)
+                      and read_runner(ghost).get("state") == "done")
+            rec1 = recover_message(mid_ghost)
+            ok_rec = (rec1.get("recovered") and rec1.get("dest") == FOLDER_PENDING
+                      and rec1.get("retries") == 1
+                      and find_message(mid_ghost)[0] == FOLDER_PENDING)
+            # Live generator: no submit for 1000s, but its production
+            # stage was touched 30s ago -> never a phantom.
+            mid_live = str(uuid.uuid4())
+            live = _busy_fixture(mid_live, 1000, stage_age_s=30)
+            ok_live = (not is_runner_busy_phantom(live)
+                       and is_runner_alive(live))
+            # Recent submitter: production stale, but submitted 10s ago.
+            mid_fresh = str(uuid.uuid4())
+            fresh = _busy_fixture(mid_fresh, 10, stage_age_s=1000)
+            ok_fresh = (not is_runner_busy_phantom(fresh)
+                        and is_runner_alive(fresh))
+            # Pinned message: its runner IS a busy phantom and IS
+            # retired, but the message itself never leaves 2_processing/.
+            mid_pin = next(iter(PINNED_NO_RECOVERY_MESSAGES))
+            pin_runner = _busy_fixture(mid_pin, 1000)
+            ok_pin_phantom = is_runner_busy_phantom(pin_runner)
+            retired_pin = retire_busy_phantoms()
+            ok_pin_ret = (any(d.get("runner") == pin_runner and d.get("retired")
+                              for d in retired_pin)
+                          and read_runner(pin_runner).get("state") == "done")
+            rec_pin = recover_message(mid_pin)
+            scan_pin = recover_scan()
+            ok_pin = (ok_pin_phantom and ok_pin_ret
+                      and not rec_pin.get("recovered")
+                      and rec_pin.get("reason") == "pinned-no-recovery"
+                      and find_message(mid_pin)[0] == FOLDER_PROCESSING
+                      and not any(r.get("message_id") == mid_pin
+                                  for r in scan_pin["recovered"]))
+            ok = ok_ghost and ok_inf and ok_dry and ok_ret and ok_rec and ok_live and ok_fresh and ok_pin
+            results["phantom-busy"] = {"ok": ok, "detail": f"ghost={ok_ghost} inferred={ok_inf} dry={ok_dry} retired={ok_ret} recovered={ok_rec} live={ok_live} fresh={ok_fresh} pin={ok_pin}"}
+        finally:
+            g.update(saved)
+            shutil.rmtree(tmp, ignore_errors=True)
+    except Exception as e:
+        results["phantom-busy"] = {"ok": False, "detail": str(e)}
+    # 14e. production tracking (fix 2026-12-05): collect pre-declares
+    # the output dir + stage claimed (resource actions only); a
+    # re-collect never clobbers an existing record; production_update
+    # walks the stages and records the file size at resource_ready;
+    # production_reuse_decision reuses a resource_ready file that
+    # still exists and regenerates otherwise; note_submit_done closes
+    # the record (submitted/failed). All local — no gateway traffic.
+    try:
+        import uuid
+        g = globals()
+        saved = {k: g[k] for k in ("INBOX_DIR", "WORK_DIR", "PROCESSING_HELD_DIR",
+                                   "RUNNER_SESSION_FILE", "HEARTBEAT_FILE", "TURN_COUNT_FILE",
+                                   "HOOK_STATE_DIR")}
+        tmp = Path(tempfile.mkdtemp())
+        g["INBOX_DIR"] = tmp / "inbox"
+        g["WORK_DIR"] = tmp / "work"
+        g["PROCESSING_HELD_DIR"] = tmp / "processing" / "held"
+        g["RUNNER_SESSION_FILE"] = tmp / "work" / "runner-session.txt"
+        g["HEARTBEAT_FILE"] = tmp / "work" / "worker-alive.txt"
+        g["TURN_COUNT_FILE"] = tmp / "work" / "turn-count.txt"
+        g["HOOK_STATE_DIR"] = tmp / "hook-state"
+        g["INBOX_DIR"].mkdir(parents=True)
+        g["WORK_DIR"].mkdir(parents=True)
+        g["HOOK_STATE_DIR"].mkdir(parents=True)
+        try:
+            rid = str(uuid.uuid4())
+            create_runner(rid)
+            mid_img = str(uuid.uuid4())
+            claim_img = {"message": {"id": mid_img, "claim_id": "c", "action": "image",
+                                     "params": {"prompt": "x", "thread_id": None},
+                                     "claim_expires_at": "2099-01-01T00:00:00+00:00"}}
+            write_inbox_atomic(claim_img)
+            mid_chat = str(uuid.uuid4())
+            claim_chat = {"message": {"id": mid_chat, "claim_id": "c2", "action": "chat",
+                                      "params": {"prompt": "y", "thread_id": None},
+                                      "claim_expires_at": "2099-01-01T00:00:00+00:00"}}
+            write_inbox_atomic(claim_chat)
+            collected = collect_batch(rid)
+            prod_img = (read_meta(mid_img) or {}).get("production") or {}
+            prod_chat = (read_meta(mid_chat) or {}).get("production") or {}
+            ok_init = (set(collected) == {mid_img, mid_chat}
+                       and prod_img.get("stage") == "claimed"
+                       and prod_img.get("output_dir") == str(RELAY_LOCAL_ROOT / mid_img)
+                       and prod_chat.get("stage") == "claimed"
+                       and prod_chat.get("output_dir") is None)
+            # Walk the stages for the image message; the file is real.
+            out_file = tmp / "out.png"
+            out_file.write_bytes(b"\x89PNG" + b"x" * 100)
+            r1 = production_update(mid_img, "generating")
+            r2 = production_update(mid_img, "resource_ready", output_path=str(out_file))
+            prod2 = (read_meta(mid_img) or {}).get("production") or {}
+            ok_walk = (r1.get("ok") and r2.get("ok")
+                       and prod2.get("stage") == "resource_ready"
+                       and prod2.get("output_path") == str(out_file)
+                       and prod2.get("size_bytes") == out_file.stat().st_size)
+            dec_reuse = production_reuse_decision(mid_img)
+            ok_reuse = dec_reuse.get("reuse") is True and dec_reuse.get("output_path") == str(out_file)
+            # Re-collect after a recovery keeps the record (no clobber).
+            move_message(mid_img, FOLDER_PENDING)
+            collect_batch(rid)
+            prod_kept = (read_meta(mid_img) or {}).get("production") or {}
+            ok_keep = (prod_kept.get("stage") == "resource_ready"
+                       and prod_kept.get("output_path") == str(out_file))
+            # Missing file -> regenerate; wrong stage / missing message -> error.
+            out_file.unlink()
+            dec_gone = production_reuse_decision(mid_img)
+            dec_stage = production_reuse_decision(mid_chat)
+            bad_stage = production_update(mid_img, "nope")
+            bad_msg = production_update(str(uuid.uuid4()), "generating")
+            ok_neg = (dec_gone.get("reuse") is False
+                      and dec_gone.get("reason") == "output-file-missing"
+                      and dec_stage.get("reuse") is False
+                      and not bad_stage.get("ok") and not bad_msg.get("ok"))
+            # note_submit_done closes the record as submitted.
+            note_submit_done(rid, mid_img, "done")
+            prod_done = (read_meta(mid_img) or {}).get("production") or {}
+            ok_close = prod_done.get("stage") == "submitted"
+            ok = ok_init and ok_walk and ok_reuse and ok_keep and ok_neg and ok_close
+            results["production-tracking"] = {"ok": ok, "detail": f"init={ok_init} walk={ok_walk} reuse={ok_reuse} keep={ok_keep} neg={ok_neg} close={ok_close}"}
+        finally:
+            g.update(saved)
+            shutil.rmtree(tmp, ignore_errors=True)
+    except Exception as e:
+        results["production-tracking"] = {"ok": False, "detail": str(e)}
     # 15. v2 report-progress degrades gracefully: network error and HTTP
     # 404 are both reported ok=false and never raise.
     try:
@@ -3276,6 +3766,13 @@ def main():
     rs2.add_argument("--dry-run", action="store_true")
     rip = sub.add_parser("retire-idle-phantoms")
     rip.add_argument("--dry-run", action="store_true")
+    rbp = sub.add_parser("retire-busy-phantoms")
+    rbp.add_argument("--dry-run", action="store_true")
+    pu = sub.add_parser("production-update")
+    pu.add_argument("--message-id", required=True)
+    pu.add_argument("--stage", required=True, choices=list(PRODUCTION_STAGES))
+    pu.add_argument("--output-path", default=None)
+    pu.add_argument("--output-dir", default=None)
     rst = sub.add_parser("runner-status")
     rst.add_argument("--action", choices=["create", "set", "heartbeat", "list", "delete", "alive"], required=True)
     rst.add_argument("--runner-id", default=None)
@@ -3402,6 +3899,14 @@ def main():
     if a.cmd == "retire-idle-phantoms":
         print(json.dumps(retire_idle_phantoms(dry_run=a.dry_run), ensure_ascii=False))
         return 0
+    if a.cmd == "retire-busy-phantoms":
+        print(json.dumps(retire_busy_phantoms(dry_run=a.dry_run), ensure_ascii=False))
+        return 0
+    if a.cmd == "production-update":
+        res = production_update(a.message_id, a.stage,
+                                output_path=a.output_path, output_dir=a.output_dir)
+        print(json.dumps(res, ensure_ascii=False))
+        return 0 if res.get("ok") else 1
     if a.cmd == "runner-status":
         if a.action == "create":
             if not a.runner_id:
@@ -3474,7 +3979,7 @@ def main():
         if payload is None:
             ok, status, resp, _n = submit_with_reclaim(failed_payload(message, "invalid_command"))
             if ok:
-                note_submit_done(a.runner_id, msg_id)
+                note_submit_done(a.runner_id, msg_id, "failed")
                 cleanup_after_submit(msg_id, status="failed", failed_reason="invalid_command")
                 print(json.dumps(resp, ensure_ascii=False))
                 return 0
@@ -3483,7 +3988,7 @@ def main():
             return 1
         ok, status, resp, _n = submit_with_reclaim(payload)
         if ok:
-            note_submit_done(a.runner_id, msg_id)
+            note_submit_done(a.runner_id, msg_id, "done")
             cleanup_after_submit(msg_id, status="done")
             print(json.dumps(resp, ensure_ascii=False))
             return 0
@@ -3563,7 +4068,8 @@ def main():
         ok, status, body, note = submit_with_reclaim(payload, runner_id=a.runner_id,
                                                      worker_chat_id=a.worker_chat_id)
         if ok:
-            note_submit_done(a.runner_id, payload["message_id"])
+            note_submit_done(a.runner_id, payload["message_id"],
+                             payload.get("status", "done"))
             cleanup_after_submit(payload["message_id"],
                                  status=payload.get("status", "done"),
                                  failed_reason=payload.get("error"))

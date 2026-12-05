@@ -123,6 +123,8 @@ Chạy từ thư mục gốc của relay. Trợ giúp đầy đủ nằm trong d
 | `submit-result` | Submit kết quả (file payload hoặc flag) |
 | `recover --message-id <id>` / `recover-scan` | Thu hồi tin `2_processing/` kẹt (`--dry-run` chỉ báo cáo) |
 | `retire-idle-phantoms` | Cho idle-phantom runner về done (`--dry-run` chỉ báo cáo) |
+| `retire-busy-phantoms` | Cho busy-phantom runner về done (`--dry-run` chỉ báo cáo) |
+| `production-update --message-id <id> --stage <stage>` | Ghi một bước chuyển stage sản xuất vào sidecar của tin (chỉ local) |
 | `runner-status --action create\|set\|heartbeat\|list\|delete\|alive` | Quản lý file runner |
 | `heartbeat --runner-id <uuid>` | Vòng heartbeat nền (10 giây) |
 | `wake-decision` / `stuck-scan` / `watcher-tick` | Điểm vào của hook (chỉ `watcher-tick` thay đổi trạng thái) |
@@ -130,14 +132,14 @@ Chạy từ thư mục gốc của relay. Trợ giúp đầy đủ nằm trong d
 | `prune-retention` | Xóa file responded/failed quá 7 ngày và file runner chết quá 24 giờ |
 | `handle-command` | Xử lý tin `stop`/`new` đã claim bằng code |
 | `version` / `usage` | JSON version local; mức dùng subscription |
-| `self-test` | Suite acceptance tích hợp (24 case, không cần mạng) |
+| `self-test` | Suite acceptance tích hợp (26 case, không cần mạng) |
 
-## 5. Watcher: wedged và idle phantom
+## 5. Watcher: wedged, idle phantom và busy phantom
 
 Runner mà agent chết có thể trông vẫn sống, vì vòng heartbeat tách
 ra (spawn bằng `setsid`, PPID 1) vẫn chạm `last_heartbeat`. Nhịp tim
-tươi **không** phải bằng chứng còn sống. Watcher dùng 2 quy tắc
-riêng; cả 2 đều cho runner về `done`, để vòng lặp mồ côi tự thoát ở
+tươi **không** phải bằng chứng còn sống. Watcher dùng 3 quy tắc
+riêng; cả 3 đều cho runner về `done`, để vòng lặp mồ côi tự thoát ở
 lượt chạm tiếp theo.
 
 **Wedged** (`_is_wedged_rec`, fix 2026-12-05, vụ `244b7549`):
@@ -180,6 +182,58 @@ dậy; `list_runners()` suy chúng thành `gone`; `watcher_tick()` chạy
 một lượt cho về done trên toàn bộ file runner kể cả khi
 `2_processing/` trống (chỉ `recover_scan` thì không thấy chúng vì nó
 chỉ duyệt tin).
+
+**Busy phantom** (`_is_busy_phantom_rec`, fix 2026-12-05, vụ
+`e5c050bf` / `a2b495ca`): agent chết **giữa lúc đang tạo tài nguyên**
+trong khi vẫn giữ tin trong `processing[]`, nên cả luật wedged
+(`processing[]` phải trống) lẫn luật idle (state phải là `idle`)
+đều không nhìn thấy. Chỉ bị gắn cờ khi **tất cả** các điều sau đúng:
+
+- state `processing`, nhịp tim tươi (dưới 15 giây), `processing[]`
+  còn tin, vẫn giữ ít nhất 1 tin trong `2_processing/`;
+- **không có hoạt động gì quá 900 giây**, trong đó hoạt động là một
+  lần submit (`last_progress_at`, thiếu thì lấy `started_at`)
+  **hoặc** một lần chạm stage sản xuất trên bất kỳ tin nào đang giữ
+  (xem dưới).
+
+Ngưỡng 900 giây cố tình vượt lease claim 10 phút: worker sống đang
+gen tài nguyên dài thì đã chạm stage sản xuất trước mỗi bước dài
+(theo spec cho worker) nên tín hiệu của nó vẫn tươi trong lease; chỉ
+agent chết mới im quá lease. Gắn cờ nhầm cũng chỉ tốn một lần thu hồi
+(retries += 1) rồi claim lại — runner mới tái dùng file
+`resource_ready` thay vì tạo lại — không mất dữ liệu.
+`list_runners()` suy busy phantom thành `stuck`;
+`recover_message()` cho runner về done ngay lúc thu hồi (như luật
+wedged — một khi tin đã rời `2_processing/` thì luật không còn thấy
+runner nữa) và báo lý do `runner-busy-phantom`; lượt cho về done của
+watcher lo cho các runner mà toàn bộ tin đều bị ghim nên không bao
+giờ rời đi.
+
+**Theo dõi sản xuất** (cùng fix): mỗi tin mang một bản ghi
+`production` trong sidecar — `{output_dir, stage, updated_at,
+output_path, size_bytes}` — **chỉ local, không bao giờ post lên
+gateway**. `collect` ghi sẵn nó (tin image/video/audio/voice:
+`output_dir` = `~/workspace/your_files/uploads/Relay/<message_id>/`;
+tin chat thuần: null; stage `claimed`). Worker gọi `relay.py
+production-update --message-id <id> --stage <stage> [--output-path
+<file>] [--output-dir <dir>]` ở mỗi bước và trước mỗi bước dài; các
+stage là `claimed` → `generating` → `resource_ready` (ghi kích thước
+file) → `uploading` → `submitted`/`failed` (hai stage cuối helper tự
+ghi khi submit). Tin được claim lại thì nối tiếp chứ không làm lại từ
+đầu theo bản ghi này: stage `resource_ready` mà file còn ở
+`output_path` thì chỉ upload + submit
+(`production_reuse_decision`); còn lại thì tạo lại. Tin claim từ
+trước fix này không có bản ghi thì fallback về lần submit /
+`started_at` của runner.
+
+**Tin bị ghim.** `a2b495ca-9576-4eac-9fc4-13ea7dc6a38c` (voice,
+2026-12-05) bị ghim theo quyết định trực tiếp của owner (từ chối
+takeover lúc 12:04 +07): `recover_message()` — điểm chặn duy nhất
+mọi đường thu hồi tự động đều đi qua — luôn từ chối nó
+(`pinned-no-recovery`), nên nó không bao giờ rời `2_processing/` bằng
+đường tự động. Ghim không chặn việc cho runner chết của nó về done.
+Muốn gỡ ghim phải có quyết định trực tiếp của người, không bao giờ
+do watcher tự làm.
 
 Dấu hiệu agent chết thật (để đọc dashboard bằng tay): không còn tiến
 trình `wait-for-work.sh`, `worker-alive.txt` cũ quá 90 giây, không
@@ -236,7 +290,7 @@ của chúng đã rời `2_processing/`). Không bao giờ đụng `0_exception/
 ## 9. Testing
 
 ```bash
-python3 relay.py self-test                    # 24 case, không cần mạng
+python3 relay.py self-test                    # 26 case, không cần mạng
 python3 tests/test-pipeline-v2.py             # 11 acceptance test, gateway giả
 python3 tests/test-wait-heartbeat-20261205.py # 11 test, wait-for-work.sh thật
 ```
