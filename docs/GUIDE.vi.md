@@ -167,7 +167,7 @@ stage `claimed` → `generating` → `resource_ready` → `uploading` →
 trước mỗi bước dài; tin được claim lại ở stage `resource_ready` mà
 file còn ở `output_path` thì chỉ upload + submit, không tạo lại.
 
-**Tin bị ghim.** `a2b495ca-9576-4eac-9fc4-13ea7dc6a38c` (voice,
+**Tin bị ghim.** `<pinned-message-id>` (voice,
 2026-12-05) bị ghim theo quyết định trực tiếp của owner (từ chối
 takeover lúc 12:04 +07): `recover_message()` luôn từ chối nó
 (`pinned-no-recovery`), nên nó không bao giờ rời `2_processing/` bằng
@@ -180,6 +180,13 @@ còn dòng `runner-lifecycle.log` mới. Riêng PPID 1 không nói lên gì —
 vòng heartbeat tách ra ngay cả khi agent còn sống.
 
 ## 6. Vận hành
+
+**Cấu hình (.env).** Trước khi deploy, copy `.env.example` thành
+`.env` (gốc repo để chạy test, `~/workspace/agent-relay/.env` cho cây
+live) rồi điền giá trị của mình. Chỉ `.env.example` được commit;
+`.env` bị gitignore. Ưu tiên: biến môi trường thật > `.env` >
+`config/state.json` (chỉ fallback identity) > mặc định trong code
+(chỉ ngưỡng). Không bao giờ ghi `RELAY_TOKEN` vào `.env`.
 
 **Deploy.** Copy `relay.py` lên cây live
 (`~/workspace/agent-relay/relay.py`) **và** bản copy connector
@@ -227,8 +234,9 @@ của chúng đã rời `2_processing/`). Không bao giờ đụng `0_exception/
   các Muse khác chưa nâng cấp.
 - **Seq 8 để dành** cho patch ký tiếp theo từ Gemini. Patch ký tới
   dưới dạng envelope Ed25519, `relay_patch.py` verify bằng public
-  key của owner trong `config/state.json` (luật đầy đủ của kênh vá:
-  RELAY_GATEWAY.md §4), apply kèm snapshot + test.
+  key của owner trong `.env` (`RELAY_OWNER_PUBLIC_KEY_B64`, fallback
+  `config/state.json`; luật đầy đủ của kênh vá: RELAY_GATEWAY.md §4),
+  apply kèm snapshot + test.
 - `self-test` và `tests/` phải pass trước mọi commit đụng tới
   `relay.py`.
 

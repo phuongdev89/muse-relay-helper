@@ -86,12 +86,33 @@ Full details: [docs/GUIDE.md](docs/GUIDE.md).
 ```bash
 git clone git@github.com:phuongdev89/muse-relay-helper.git
 cd muse-relay-helper
-# Deploy to the live paths (see docs/GUIDE.md — the live tree lives at
+# 1. Configure: copy .env.example to .env and fill in YOUR OWN values
+#    (host, <recipient-id>, <worker-chat-id>, <owner-public-key-b64>,
+#    pinned message ids, paths, thresholds). Commit ONLY .env.example —
+#    .env is gitignored and never pushed. NEVER put RELAY_TOKEN in .env;
+#    it stays in the Secure Vault (connector custom.agent-relay).
+#    The live tree needs its own copy at ~/workspace/agent-relay/.env.
+cp .env.example .env
+# 2. Deploy to the live paths (see docs/GUIDE.md — the live tree lives at
 # ~/workspace/agent-relay and the connector copy at
 # ~/workspace/custom-connectors/custom.agent-relay/bin/relay.py).
 # Wire the hooks (~/hooks/definitions/agent-relay-*.json) and the
 # 5-minute supervisor cron (docs/legacy-watchdog-cron.md).
 ```
+
+## Configuration (.env)
+
+No deployment value is hardcoded in the code or the docs: host,
+recipient, chat ids, owner public key, pinned message ids, paths and
+every timeout/threshold are read from `.env` (precedence: real
+environment > `.env` > `config/state.json` for identity only >
+built-in default for tunables only). Identity values have no
+built-in default — without `.env` (or the old `state.json` fallback)
+the calls that need them fail with a clear message instead of
+silently using someone else's ids. Docs and config examples use
+only `<...>` placeholders (`<recipient-id>`, `<worker-chat-id>`,
+`<owner-public-key-b64>`, `<pinned-message-id>`, `<uuid-của-runner>`),
+never a real id or key.
 
 ## Monitoring space
 
@@ -127,7 +148,7 @@ kinds:
 - **Wedged** — the runner still holds ≥1 message in `2_processing/`,
   `processing[]` is empty, and nothing was submitted for >120 s.
   Its messages are recovered and the runner is retired.
-- **Idle phantom** (fix 2026-12-05, incidents `925a37bc` / `2804c8f4`)
+- **Idle phantom** (fix 2026-12-05, incidents `<incident-id>`)
   — the runner holds **no** message, so the wedged rule cannot see
   it. It is flagged when it is idle with a fresh heartbeat and no
   agent is behind it: a non-current runner with no submit for >120 s,

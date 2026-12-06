@@ -118,7 +118,7 @@ thái để hook quét một chỗ). **Do chính runner tạo khi boot xong, hoo
 {
   "uuid": "<runner uuid>",
   "state": "booting | idle | processing | done",
-  "worker_chat_id": "9a614875-3346-4920-9269-0fffe5ac28f2",
+  "worker_chat_id": "<worker-chat-id>",
   "started_at": "<ISO 8601>",
   "stay_on_pid": "<pid của tiến trình wait-for-work.sh, nếu có>",
   "last_heartbeat": "<ISO 8601, chạm lại mỗi 10s>",

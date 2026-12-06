@@ -332,8 +332,8 @@ def t10_retention(gw):
 
 
 def t11_phantom_idle(gw):
-    """Idle-phantom detection (fix 2026-12-05, incidents 925a37bc /
-    2804c8f4): an agent that died in stay-on leaves state=idle with a
+    """Idle-phantom detection (fix 2026-12-05, incidents <incident-id> /
+    <incident-id>): an agent that died in stay-on leaves state=idle with a
     fresh heartbeat (orphaned loop) and holds NO 2_processing/ message,
     so the wedged rule cannot see it. Fixtures are built from the two
     live ghosts' records (idle, fresh heartbeat, no progress for
@@ -360,7 +360,7 @@ def t11_phantom_idle(gw):
 
     waiter = None
     try:
-        # (1) Non-current idle ghost (like 925a37bc): session points at a
+        # (1) Non-current idle ghost (like <incident-id>): session points at a
         # different runner, no progress for 300s, worker-alive missing.
         # Before the fix the claim hook saw it as on-duty; now it must be
         # flagged, inferred gone, and retired — after which a pending
@@ -392,7 +392,7 @@ def t11_phantom_idle(gw):
                 and R.read_runner(ghost1).get("state") == "done")
         d_after = R.wake_decision()
         ok1d = d_after.get("wake") is True
-        # (2) Current idle ghost (like 2804c8f4): session is the ghost,
+        # (2) Current idle ghost (like <incident-id>): session is the ghost,
         # no progress for 400s, worker-alive stale 300s, no waiter.
         # watcher_tick must retire it even with an empty 2_processing/.
         ghost2 = idle_runner(400, current=True)

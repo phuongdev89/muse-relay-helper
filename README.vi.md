@@ -82,12 +82,32 @@ Chi tiết đầy đủ: [docs/GUIDE.vi.md](docs/GUIDE.vi.md).
 ```bash
 git clone git@github.com:phuongdev89/muse-relay-helper.git
 cd muse-relay-helper
-# Deploy lên đường dẫn live (xem docs/GUIDE.vi.md — cây live ở
+# 1. Cấu hình: copy .env.example thành .env rồi điền giá trị CỦA MÌNH
+#    (host, <recipient-id>, <worker-chat-id>, <owner-public-key-b64>,
+#    id tin bị ghim, đường dẫn, ngưỡng). Chỉ commit .env.example —
+#    .env bị gitignore, không bao giờ push. KHÔNG ghi RELAY_TOKEN vào
+#    .env; token ở Secure Vault (connector custom.agent-relay).
+#    Cây live cũng cần 1 bản ở ~/workspace/agent-relay/.env.
+cp .env.example .env
+# 2. Deploy lên đường dẫn live (xem docs/GUIDE.vi.md — cây live ở
 # ~/workspace/agent-relay, bản copy connector ở
 # ~/workspace/custom-connectors/custom.agent-relay/bin/relay.py).
 # Gắn các hook (~/hooks/definitions/agent-relay-*.json) và cron
 # supervisor 5 phút (docs/legacy-watchdog-cron.md).
 ```
+
+## Cấu hình (.env)
+
+Không giá trị triển khai nào fix cứng trong code hay tài liệu: host,
+recipient, id chat, public key của owner, id tin bị ghim, đường dẫn và
+mọi timeout/ngưỡng đều đọc từ `.env` (ưu tiên: biến môi trường thật >
+`.env` > `config/state.json` chỉ cho identity > mặc định trong code
+chỉ cho ngưỡng). Identity không có mặc định trong code — thiếu `.env`
+(hoặc fallback `state.json` cũ) thì lệnh cần nó sẽ báo lỗi rõ ràng
+chứ không lặng lẽ dùng id của người khác. Tài liệu và config mẫu chỉ
+dùng placeholder `<...>` (`<recipient-id>`, `<worker-chat-id>`,
+`<owner-public-key-b64>`, `<pinned-message-id>`, `<uuid-của-runner>`),
+không bao giờ ghi id/key thật.
 
 ## Không gian giám sát
 
@@ -122,7 +142,7 @@ heartbeat tách ra vẫn giữ `last_heartbeat` tươi. Watcher biết 2 loại:
 - **Wedged** — runner còn giữ ít nhất 1 tin trong `2_processing/`,
   `processing[]` trống, và không submit gì quá 120 giây. Tin của nó
   được thu hồi, runner bị cho về done.
-- **Idle phantom** (fix 2026-12-05, vụ `925a37bc` / `2804c8f4`) —
+- **Idle phantom** (fix 2026-12-05, vụ `<incident-id>`) —
   runner **không giữ** tin nào nên luật wedged không nhìn thấy. Nó bị
   gắn cờ khi đang idle mà nhịp tim tươi nhưng không còn agent đứng
   sau: runner không phải runner hiện tại mà không submit quá 120 giây,

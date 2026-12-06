@@ -11,11 +11,11 @@
   "gateway_host": "muse-relay.lephuong.org",
   "last_seen_patch_seq": 7,
   "last_seen_version_seq": 7,
-  "note": "Staging gateway 2.0.0/seq4, upgrade truc tiep tu 1.1.2/seq3 (khong qua OTA trung gian). Snapshot baseline '4-2.0.0' chi tao o cutover sau khi kiem tra dat. Token RELAY_TOKEN nam trong connector custom.agent-relay (Secure Vault), khong luu o day.",
-  "owner_public_key_b64": "/i4noEY7R94ivVOuxJr3aNY6dU4imY96U5mMIFqLbQ4=",
-  "owner_public_key_sha256": "bb400ffc5b740172124f18a780f1f3d4addd4511527276fa2192bcabd8627d51",
+  "note": "Example only — real values live in your local .env (see .env.example), never in this file. This copy keeps the shape, with <...> placeholders for every id/key.",
+  "owner_public_key_b64": "<owner-public-key-b64>",
+  "owner_public_key_sha256": "<owner-public-key-sha256>",
   "patch_seq": 7,
-  "recipient_id": "a4f7d218-9c1f-4061-8f41-874ca42e5e91",
+  "recipient_id": "<recipient-id>",
   "semver": "2.0.3",
   "snapshots": {
     "0": "1.0.0",
@@ -29,12 +29,12 @@
   },
   "updated_at": "2026-12-05T00:07:00+07:00",
   "used_nonces": [
-    "0f5fc8d11b7555b26137c26a8377e0e6",
-    "2d6def9981741b8a593118dc0578c428",
-    "ffb37d26ce3cc1c37c80764fcadfd5ff"
+    "<used-nonce>",
+    "<used-nonce>",
+    "<used-nonce>"
   ],
   "version": "2.0.3",
   "version_seq": 7,
-  "worker_chat_id": "9a614875-3346-4920-9269-0fffe5ac28f2",
-  "main_chat_id": "927027bf-d03b-4cdd-821b-d949ba56e588"
+  "worker_chat_id": "<worker-chat-id>",
+  "main_chat_id": "<main-chat-id>"
 }

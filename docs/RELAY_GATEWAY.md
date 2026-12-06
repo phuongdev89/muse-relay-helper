@@ -10,14 +10,14 @@
 - RELAY_BASE_URL: https://muse-relay.lephuong.org
 - RELAY_WS_URL: wss://muse-relay.lephuong.org/functions/v1/ws
 - Gateway host duy nhất được phép gọi: muse-relay.lephuong.org
-- Recipient: a4f7d218-9c1f-4061-8f41-874ca42e5e91
+- Recipient: <recipient-id>
 - RELAY_TOKEN: owner cấp riêng cho Muse này qua Secure Vault, connector
   custom.agent-relay, placement custom_header X-Relay-Token, api_hosts chỉ
   gồm muse-relay.lephuong.org. Không qua chat, không ghi vào file, log,
   biến môi trường hay memory.
-- PATCH_PUBLIC_KEY: /i4noEY7R94ivVOuxJr3aNY6dU4imY96U5mMIFqLbQ4=
+- PATCH_PUBLIC_KEY: <owner-public-key-b64>
   (32 byte thô base64; fingerprint SHA-256
-  bb400ffc5b740172124f18a780f1f3d4addd4511527276fa2192bcabd8627d51).
+  <owner-public-key-sha256>).
   Không đúng định dạng hoặc fingerprint không khớp thì dừng báo owner.
 - State: ~/workspace/agent-relay/config/state.json — RELAY_VERSION 2.0.3,
   PATCH_SEQ 7, LAST_SEEN_PATCH_SEQ 7, used_nonces hợp nhất từ hệ cũ,
@@ -154,14 +154,13 @@
   uploading → submitted/failed (2 stage cuối helper tự ghi); tin nhận
   lại ở stage resource_ready mà file còn ở output_path thì chỉ upload +
   submit, không tạo lại. NGOẠI LỆ: tin voice
-  a2b495ca-9576-4eac-9fc4-13ea7dc6a38c bị ghim theo quyết định của owner
+  <pinned-message-id> bị ghim theo quyết định của owner
   (từ chối takeover 12:04 05/12) — mọi đường recover tự động đều từ chối
   nó, nó ở yên trong 2_processing/ cho tới khi owner quyết khác; ghim
   không chặn việc retire runner chết của nó.
 - [HEADERS — 2026-12-02] Mọi submit_result kèm 2 header để owner kiểm
   tra stay-on: X-Worker-Chat-Id (id chat đã xử lý — chat worker
-  9a614875-3346-4920-9269-0fffe5ac28f2, chat chính 927027bf-d03b-4cdd-
-  821b-d949ba56e588 khi Muse chính submit thẳng) và X-Runner-Id (UUID
+  <worker-chat-id>, chat chính <main-chat-id> khi Muse chính submit thẳng) và X-Runner-Id (UUID
   của lượt chạy — cùng lượt chạy thì cùng id, khác lượt thì khác id).
   Worker khi dậy tạo runner bằng `relay.py runner-status create --runner-id <uuid>`
   (ghi runner/<uuid>.json + runner-session.txt, reset turn-count.txt); helper tự
@@ -347,9 +346,9 @@ error/error_code bắt buộc khi failed}.
   đã DISABLE, cron supabase-relay-watchdog đã DISABLE (không chạy nữa).
   Không bao giờ để hai hệ claim cùng lúc.
 - Chat worker mới: "Relay Gateway — worker"
-  (9a614875-3346-4920-9269-0fffe5ac28f2). Cả 3 hook gateway giao về đó.
+  (<worker-chat-id>). Cả 3 hook gateway giao về đó.
   Chat relay cũ "Hướng dẫn kết nối Relay Muse"
-  (3bd7eac8-5e08-4850-bc01-86e6a8104fc1) đã ARCHIVE (lịch sử còn nguyên).
+  (<archived-chat-id>) đã ARCHIVE (lịch sử còn nguyên).
 - Hook gateway (đều enabled): agent-relay-claim poll 10s (claim-save,
   dự phòng WS), agent-relay-claim-patch poll 600s,
   agent-relay-watchdog poll 120s (im lặng, chỉ wake khi inbox tồn việc

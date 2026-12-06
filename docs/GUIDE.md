@@ -166,7 +166,7 @@ every step and before every long step; a re-claimed message at
 `resource_ready` with the file still at `output_path` is resumed
 (upload + submit only), not regenerated.
 
-**Pinned message.** `a2b495ca-9576-4eac-9fc4-13ea7dc6a38c` (voice,
+**Pinned message.** `<pinned-message-id>` (voice,
 2026-12-05) is pinned by an explicit owner decision (takeover
 refused 12:04 +07): `recover_message()` always refuses it
 (`pinned-no-recovery`), so it never leaves `2_processing/` by any
@@ -180,6 +180,13 @@ means nothing — heartbeat loops are detached by design even while
 the agent is alive.
 
 ## 6. Operations
+
+**Configure (.env).** Before deploying, copy `.env.example` to
+`.env` (repo root for tests, `~/workspace/agent-relay/.env` for the
+live tree) and fill in your own values. Only `.env.example` is
+committed; `.env` is gitignored. Precedence: real environment >
+`.env` > `config/state.json` (identity fallback only) > built-in
+default (tunables only). Never put `RELAY_TOKEN` in `.env`.
 
 **Deploy.** Copy `relay.py` to the live tree
 (`~/workspace/agent-relay/relay.py`) **and** to the connector copy
@@ -229,8 +236,9 @@ when their messages have left `2_processing/`). It never touches
   otherwise — other Muse instances have not upgraded yet.
 - **Seq 8 is reserved** for the next Gemini-signed patch. Signed
   patches arrive as Ed25519 envelopes, are verified by
-  `relay_patch.py` against the owner public key in
-  `config/state.json` (full channel rules: RELAY_GATEWAY.md §4),
+  `relay_patch.py` against the owner public key from `.env`
+  (`RELAY_OWNER_PUBLIC_KEY_B64`, fallback `config/state.json`;
+  full channel rules: RELAY_GATEWAY.md §4),
   and are applied with a snapshot + tests.
 - The `self-test` and `tests/` suites must pass before any commit
   that touches `relay.py`.

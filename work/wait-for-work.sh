@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # wait-for-work.sh — stay-on waiter for the Relay worker (rev.5, v2 2.0.3).
+# Paths and thresholds come from .env (RELAY_DIR, RELAY_HELPER_PATH,
+# RELAY_MAX_TURNS, RELAY_SCAN_INTERVAL_S, RELAY_STAY_ON_MAX_S); see .env.example.
 # Usage: wait-for-work.sh [max_seconds] [runner_id]  (default 600 = 10 min)
 # Each iteration (every SCAN_INTERVAL seconds): claim-save (pull
 # server-queued messages into inbox/1_pending/), scan 1_pending/ for new
@@ -52,24 +54,35 @@
 # the gateway. The 15s stuck threshold is NOT relaxed and the
 # sleeping rule is NOT relaxed — the heartbeat itself is fixed.
 set -uo pipefail
-RELAY="$HOME/workspace/custom-connectors/custom.agent-relay/bin/relay.py"
-INBOX="$HOME/workspace/agent-relay/inbox"
-RUNNER_DIR="$HOME/workspace/agent-relay/inbox/runner"
-HEARTBEAT="$HOME/workspace/agent-relay/work/worker-alive.txt"
-LIFECYCLE_LOG="$HOME/workspace/agent-relay/work/runner-lifecycle.log"
-TURN_COUNT="$HOME/workspace/agent-relay/work/turn-count.txt"
-MAX_TURNS=50
-SCAN_INTERVAL=5
-HB_LOOP_CHECK_EVERY=6
-MAX="${1:-600}"
+# .env first: every path / threshold below comes from .env when present
+# (see .env.example). Real environment wins over .env; .env wins over
+# the defaults after the :- below. Never put RELAY_TOKEN in .env.
+_ENV_FILE="${RELAY_ENV_FILE:-$HOME/workspace/agent-relay/.env}"
+if [ -f "$_ENV_FILE" ]; then
+  set -a
+  # shellcheck disable=SC1090
+  . "$_ENV_FILE" 2>/dev/null || true
+  set +a
+fi
+RELAY_DIR="${RELAY_DIR:-$HOME/workspace/agent-relay}"
+RELAY="${RELAY_HELPER_PATH:-$HOME/workspace/custom-connectors/custom.agent-relay/bin/relay.py}"
+INBOX="$RELAY_DIR/inbox"
+RUNNER_DIR="$RELAY_DIR/inbox/runner"
+HEARTBEAT="$RELAY_DIR/work/worker-alive.txt"
+LIFECYCLE_LOG="$RELAY_DIR/work/runner-lifecycle.log"
+TURN_COUNT="$RELAY_DIR/work/turn-count.txt"
+MAX_TURNS="${RELAY_MAX_TURNS:-50}"
+SCAN_INTERVAL="${RELAY_SCAN_INTERVAL_S:-5}"
+HB_LOOP_CHECK_EVERY="${RELAY_HB_LOOP_CHECK_EVERY:-6}"
+MAX="${1:-${RELAY_STAY_ON_MAX_S:-600}}"
 START=$(date +%s)
 
 # --- runner resolution (fix 2026-12-05) ---
 RUNNER_ID=""
 if [ -n "${2:-}" ] && [ -f "$RUNNER_DIR/${2}.json" ]; then
   RUNNER_ID="$2"
-elif [ -f "$HOME/workspace/agent-relay/work/runner-session.txt" ]; then
-  _sess="$(tr -d '[:space:]' < "$HOME/workspace/agent-relay/work/runner-session.txt" 2>/dev/null || echo "")"
+elif [ -f "$RELAY_DIR/work/runner-session.txt" ]; then
+  _sess="$(tr -d '[:space:]' < "$RELAY_DIR/work/runner-session.txt" 2>/dev/null || echo "")"
   if [ -n "$_sess" ] && [ -f "$RUNNER_DIR/${_sess}.json" ]; then
     RUNNER_ID="$_sess"
   fi
@@ -104,7 +117,7 @@ _ensure_hb_loop() { # respawn the background heartbeat loop if missing
   if pgrep -f "relay.py heartbeat --runner-id $RUNNER_ID" >/dev/null 2>&1; then
     return 0
   fi
-  setsid nohup python3 "$RELAY" heartbeat --runner-id "$RUNNER_ID" >>"$HOME/workspace/agent-relay/work/heartbeat-$RUNNER_ID.log" 2>&1 < /dev/null &
+  setsid nohup python3 "$RELAY" heartbeat --runner-id "$RUNNER_ID" >>"$RELAY_DIR/work/heartbeat-$RUNNER_ID.log" 2>&1 < /dev/null &
   _log_lifecycle "hb-loop-respawn" "{\"pid\":$!}"
 }
 

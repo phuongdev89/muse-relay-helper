@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Agent Relay Gateway helper, version 2.0.3 (patch_seq 7).
 
-Single host, ever: muse-relay.lephuong.org. Credential (RELAY_TOKEN) lives
-in custom.agent-relay (Secure Vault), never here, never in a file, log or
-environment variable. Redirects are refused on every credentialed request.
+All deployment values (host, recipient, chat ids, owner public key,
+paths, thresholds) come from `.env` (see `.env.example`) — never from
+hardcoded values in this file. Credential (RELAY_TOKEN) lives in the
+connector (Secure Vault), never here, never in a file, log or `.env`.
+Redirects are refused on every credentialed request.
 
 Commands:
   claim            POST claim_message {} (or {"wait_seconds": N}) with
@@ -229,17 +231,117 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-sys.path.insert(0, "/opt/muse/skills/custom-connector-setup/bin")
+# ---------- .env (stdlib only, no python-dotenv dependency) ----------
+# Precedence: real environment > .env file > state.json (identity only,
+# for deployments that predate .env) > built-in default (tunables only).
+# Identity values (host, recipient, chat ids, owner public key, pinned
+# messages) have NO built-in default: without .env or state.json they
+# are empty and the calls that need them fail with a clear message.
+# .env search, lowest to highest precedence (later files win, real env
+# always wins over any file): ~/workspace/agent-relay/.env, then
+# <dir of this file>/.env, then $RELAY_DIR/.env, then $RELAY_ENV_FILE.
+def _parse_dotenv_file(path):
+    vals = {}
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except Exception:
+        return vals
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[len("export "):].strip()
+        if "=" not in line:
+            continue
+        key, _, val = line.partition("=")
+        key = key.strip()
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+            val = val[1:-1]
+        elif "#" in val:
+            val = val.split("#", 1)[0].strip()
+        if not key or "<" in val and val.startswith("<"):
+            # A placeholder left unfilled in .env.example: treat as unset.
+            if val.startswith("<"):
+                continue
+        vals[key] = os.path.expandvars(os.path.expanduser(val))
+    return vals
+
+def _load_dotenv():
+    merged = {}
+    home = Path.home()
+    candidates = [home / "workspace" / "agent-relay" / ".env",
+                  Path(__file__).resolve().parent / ".env"]
+    relay_dir_env = os.environ.get("RELAY_DIR")
+    if relay_dir_env:
+        candidates.append(Path(os.path.expandvars(os.path.expanduser(relay_dir_env))) / ".env")
+    env_file = os.environ.get("RELAY_ENV_FILE")
+    if env_file:
+        candidates.append(Path(os.path.expandvars(os.path.expanduser(env_file))))
+    for cand in candidates:
+        merged.update(_parse_dotenv_file(cand))
+    for k, v in merged.items():
+        os.environ.setdefault(k, v)
+    return merged
+
+_DOTENV = _load_dotenv()
+
+def _env(key, default=None):
+    v = os.environ.get(key)
+    return v if v not in (None, "") else default
+
+def _env_int(key, default):
+    try:
+        return int(str(_env(key, default)).strip())
+    except Exception:
+        return default
+
+def _env_int_list(key, default):
+    try:
+        return [int(x) for x in str(_env(key, ",".join(map(str, default)))).split(",") if x.strip()]
+    except Exception:
+        return list(default)
+
+def _env_list(key, default=()):
+    raw = _env(key)
+    if raw is None:
+        return frozenset(default)
+    out = [x.strip() for x in raw.split(",") if x.strip() and not x.strip().startswith("<")]
+    return frozenset(out)
+
+def _state_file_path():
+    d = _env("RELAY_DIR", str(Path.home() / "workspace" / "agent-relay"))
+    return Path(os.path.expandvars(os.path.expanduser(d))) / "config" / "state.json"
+
+def _read_state_value(key):
+    try:
+        return json.loads(_state_file_path().read_text(encoding="utf-8")).get(key)
+    except Exception:
+        return None
+
+def _worker_chat_id():
+    return _env("RELAY_WORKER_CHAT_ID") or _read_state_value("worker_chat_id") or ""
+
+def _main_chat_id():
+    return _env("RELAY_MAIN_CHAT_ID") or _read_state_value("main_chat_id") or ""
+
+sys.path.insert(0, _env("RELAY_CREDENTIALS_BIN_DIR", "/opt/muse/skills/custom-connector-setup/bin"))
 from dynamic_credentials import add_surrogate_to_request, read_json_response
 
-HOST = "muse-relay.lephuong.org"
-BASE = f"https://{HOST}/functions/v1"
-WS_URL = f"wss://{HOST}/functions/v1/ws"
-ALLOWED = [HOST]
-CONNECTOR = "custom.agent-relay"
-RECIPIENT = "a4f7d218-9c1f-4061-8f41-874ca42e5e91"
+HOST = _env("RELAY_HOST") or _read_state_value("gateway_host") or ""
+BASE = f"https://{HOST}/functions/v1" if HOST else ""
+WS_URL = f"wss://{HOST}/functions/v1/ws" if HOST else ""
+ALLOWED = [HOST] if HOST else []
+CONNECTOR = _env("RELAY_CONNECTOR_ID", "custom.agent-relay")
+RECIPIENT = _env("RELAY_RECIPIENT_ID") or _read_state_value("recipient_id") or ""
+WORKER_CHAT_ID = _worker_chat_id()
+MAIN_CHAT_ID = _main_chat_id()
+OWNER_PUBLIC_KEY_B64 = _env("RELAY_OWNER_PUBLIC_KEY_B64") or _read_state_value("owner_public_key_b64") or ""
+OWNER_PUBLIC_KEY_SHA256 = _env("RELAY_OWNER_PUBLIC_KEY_SHA256") or _read_state_value("owner_public_key_sha256") or ""
+TIMEZONE = _env("RELAY_TIMEZONE", "Asia/Ho_Chi_Minh")
 HOME = os.path.expanduser("~")
-RELAY_DIR = Path(HOME) / "workspace" / "agent-relay"
+RELAY_DIR = Path(os.path.expandvars(os.path.expanduser(_env("RELAY_DIR", str(Path(HOME) / "workspace" / "agent-relay")))))
 STATE_FILE = RELAY_DIR / "config" / "state.json"
 INBOX_DIR = RELAY_DIR / "inbox"
 HELD_DIR = RELAY_DIR / "inbox-held"
@@ -248,7 +350,19 @@ WORK_DIR = RELAY_DIR / "work"
 RUNNER_SESSION_FILE = WORK_DIR / "runner-session.txt"
 TURN_COUNT_FILE = WORK_DIR / "turn-count.txt"
 HEARTBEAT_FILE = WORK_DIR / "worker-alive.txt"
-HEARTBEAT_FRESH_SECS = 90
+HEARTBEAT_FRESH_SECS = _env_int("RELAY_HEARTBEAT_FRESH_SECS", 90)
+HEARTBEAT_INTERVAL_S = _env_int("RELAY_HEARTBEAT_INTERVAL_S", 10)
+HTTP_TIMEOUT_S = _env_int("RELAY_HTTP_TIMEOUT_S", 30)
+REPORT_PROGRESS_TIMEOUT_S = _env_int("RELAY_REPORT_PROGRESS_TIMEOUT_S", 10)
+USAGE_TIMEOUT_S = _env_int("RELAY_USAGE_TIMEOUT_S", 60)
+WS_PING_INTERVAL_S = _env_int("RELAY_WS_PING_INTERVAL_S", 75)
+WS_SOCKET_TIMEOUT_S = _env_int("RELAY_WS_SOCKET_TIMEOUT_S", 90)
+WS_CONNECT_TIMEOUT_S = _env_int("RELAY_WS_CONNECT_TIMEOUT_S", 15)
+WS_RECONNECT_BACKOFF_S = _env_int_list("RELAY_WS_RECONNECT_BACKOFF_S", [1, 2, 5, 15, 30])
+WS_HEARTBEAT_MAX_AGE_S = _env_int("RELAY_WS_HEARTBEAT_MAX_AGE_S", 180)
+WATCHER_REPOST_SECS = _env_int("RELAY_WATCHER_REPOST_SECS", 60)
+STUCK_CHAT_AGE_S = _env_int("RELAY_STUCK_CHAT_AGE_S", 60)
+STUCK_PROCESSING_AGE_S = _env_int("RELAY_STUCK_PROCESSING_AGE_S", 240)
 # Pipeline v2 (2.0.3, spec PIPELINE_V2_SPEC.md §3): inbox state folders.
 # A message lives in exactly one folder at a time; every transition is an
 # atomic os.rename within the same filesystem, sidecar moves with it.
@@ -260,65 +374,28 @@ FOLDER_FAILED = "4_failed"
 STATE_FOLDERS = (FOLDER_EXCEPTION, FOLDER_PENDING, FOLDER_PROCESSING,
                  FOLDER_RESPONDED, FOLDER_FAILED)
 RUNNER_DIRNAME = "runner"
-HEARTBEAT_STALE_SECS = 15       # runner heartbeat older than this = dead (§7)
-WEDGED_NO_PROGRESS_SECS = 120  # runner idle-handed (processing[] empty, holding
-                               # 2_processing/ messages) this long with no submit
-                               # = wedged/phantom: agent dead, heartbeat loop alive
-IDLE_PHANTOM_NONCURRENT_SECS = 120  # idle phantom, non-current runner: no
-                               # submit this long (fix 2026-12-05, incidents
-                               # 925a37bc / 2804c8f4 — agent died in stay-on,
-                               # orphaned heartbeat loop kept it "alive")
-IDLE_PHANTOM_CURRENT_NO_PROGRESS_SECS = 300  # idle phantom, current runner:
-                               # no submit this long AND worker-alive stale
-                               # AND no wait-for-work.sh for it (a healthy
-                               # standby sits idle the whole 600s stay-on,
-                               # so progress age alone never condemns it)
-IDLE_PHANTOM_WORKER_ALIVE_STALE_SECS = 60  # worker-alive.txt untouched this
-                               # long = no stay-on waiter alive (the waiter
-                               # touches it every 5s)
-BUSY_PHANTOM_NO_PROGRESS_SECS = 900  # busy phantom (fix 2026-12-05,
-                               # incident e5c050bf/a2b495ca — agent died
-                               # MID-GENERATION holding a message in
-                               # processing[]): a processing runner with a
-                               # fresh heartbeat, a non-empty processing[]
-                               # and >=1 held 2_processing/ message, but no
-                               # submit AND no production-stage update for
-                               # this long = dead. 900s deliberately
-                               # exceeds the 10-minute claim lease: a live
-                               # runner generating a long resource touches
-                               # its production stage before every long
-                               # step (worker spec), so its signal stays
-                               # fresh inside the lease; only a dead agent
-                               # goes quiet past the lease.
+HEARTBEAT_STALE_SECS = _env_int("RELAY_HEARTBEAT_STALE_SECS", 15)
+WEDGED_NO_PROGRESS_SECS = _env_int("RELAY_WEDGED_NO_PROGRESS_SECS", 120)
+IDLE_PHANTOM_NONCURRENT_SECS = _env_int("RELAY_IDLE_PHANTOM_NONCURRENT_SECS", 120)
+IDLE_PHANTOM_CURRENT_NO_PROGRESS_SECS = _env_int("RELAY_IDLE_PHANTOM_CURRENT_NO_PROGRESS_SECS", 300)
+IDLE_PHANTOM_WORKER_ALIVE_STALE_SECS = _env_int("RELAY_IDLE_PHANTOM_WORKER_ALIVE_STALE_SECS", 60)
+BUSY_PHANTOM_NO_PROGRESS_SECS = _env_int("RELAY_BUSY_PHANTOM_NO_PROGRESS_SECS", 900)
 PRODUCTION_STAGES = ("claimed", "generating", "resource_ready",
                      "uploading", "submitted", "failed")
 RESOURCE_ACTIONS = ("image", "video", "audio", "voice")
-                               # actions whose claim pre-declares an output
-                               # dir (see _init_production_record). A chat
-                               # message that turns out to need a file sets
-                               # its output dir later via production-update.
-PINNED_NO_RECOVERY_MESSAGES = frozenset({
-    # 2026-12-05 12:04 +07: Phương REFUSED the takeover for this voice
-    # message — NEVER auto-recover, auto-submit or auto-upload it.
-    # The pin blocks the MESSAGE from leaving 2_processing/ by any
-    # automatic path (see recover_message). It does NOT block retiring
-    # its dead runner: the runner is a busy phantom and its orphaned
-    # heartbeat loop must still exit. Removal needs an explicit human
-    # decision, never a watcher pass.
-    "a2b495ca-9576-4eac-9fc4-13ea7dc6a38c",
-})
-BOOT_BRAKE_SECS = 240           # do not re-wake the same batch within this (§6.1)
-WAKE_THROTTLE_SECS = 120        # per-message wake throttle (kept from 2.0.2)
-BURST_WINDOW_SECS = 60          # burst suppression after any wake (kept)
-MAX_RETRIES = 3                 # recoveries before 0_exception (§3)
-RETENTION_DAYS = 7              # 3_responded/4_failed prune age (§11)
-RUNNER_PRUNE_HOURS = 24         # dead runner file prune age (§11)
-HOOK_STATE_DIR = Path(HOME) / "hooks" / "state" / "agent-relay"
+PINNED_NO_RECOVERY_MESSAGES = _env_list("RELAY_PINNED_NO_RECOVERY_MESSAGES")
+BOOT_BRAKE_SECS = _env_int("RELAY_BOOT_BRAKE_SECS", 240)
+WAKE_THROTTLE_SECS = _env_int("RELAY_WAKE_THROTTLE_SECS", 120)
+BURST_WINDOW_SECS = _env_int("RELAY_BURST_WINDOW_SECS", 60)
+MAX_RETRIES = _env_int("RELAY_MAX_RETRIES", 3)
+RETENTION_DAYS = _env_int("RELAY_RETENTION_DAYS", 7)
+RUNNER_PRUNE_HOURS = _env_int("RELAY_RUNNER_PRUNE_HOURS", 24)
+HOOK_STATE_DIR = Path(os.path.expandvars(os.path.expanduser(_env("RELAY_HOOK_STATE_DIR", str(Path(HOME) / "hooks" / "state" / "agent-relay")))))
 GROUPS_DIR = RELAY_DIR / "groups"
 PATCHES_DIR = RELAY_DIR / "patches"
 PATCH_INBOX = PATCHES_DIR / "inbox"
-RELAY_LOCAL_ROOT = Path(HOME) / "workspace" / "your_files" / "uploads" / "Relay"
-USER_AGENT = "MuseRelayGateway/2.0.0"
+RELAY_LOCAL_ROOT = Path(os.path.expandvars(os.path.expanduser(_env("RELAY_LOCAL_ROOT", str(Path(HOME) / "workspace" / "your_files" / "uploads" / "Relay")))))
+USER_AGENT = _env("RELAY_USER_AGENT", "MuseRelayGateway/2.0.0")
 FEATURES = {"usage": True, "version": True, "patch_ed25519": True,
             "websocket": True, "long_poll": True, "gateway_files": True,
             "pipeline_v2": True}
@@ -331,7 +408,7 @@ COMMANDS = ("usage", "version", "stop", "new")
 # stopped by the owner's stop command. If the server ever accepts
 # "stopped", _submit_stopped_result tries it first and falls back.
 STOPPED_ERROR = "stopped_by_owner_stop"
-MAX_FRAME = 1024 * 1024
+MAX_FRAME = _env_int("RELAY_MAX_FRAME_BYTES", 1024 * 1024)
 THREAD_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 ASPECTS = {"chat": {"9:16", "16:9", "1:1", "4:5", "3:4"},
            "image": {"9:16", "16:9", "1:1", "4:5", "3:4"},
@@ -529,7 +606,7 @@ def collect_batch(runner_id):
             _init_production_record(mid)
     return collected
 
-# ---------- production tracking (fix 2026-12-05, incident e5c050bf) ----------
+# ---------- production tracking (fix 2026-12-05, incident a mid-generation incident) ----------
 # A message's production record lives in its sidecar under "production"
 # and is LOCAL ONLY — it is never posted to the gateway (Phương,
 # 2026-12-05: status updates are for the watcher to read). It records
@@ -712,7 +789,7 @@ def create_runner(uuid, worker_chat_id=None):
     """Create runner/<uuid>.json (state=booting) and reset the run's
     counters: turn-count.txt to 0 and runner-session.txt to this uuid."""
     rec = {"uuid": uuid, "state": "booting",
-           "worker_chat_id": worker_chat_id or load_state().get("worker_chat_id"),
+           "worker_chat_id": worker_chat_id or WORKER_CHAT_ID or load_state().get("worker_chat_id"),
            "started_at": datetime.now(timezone.utc).isoformat(),
            "stay_on_pid": None,
            "last_heartbeat": datetime.now(timezone.utc).isoformat(),
@@ -853,7 +930,7 @@ def _wait_for_work_running(runner_uuid):
 
 def _is_idle_phantom_rec(rec):
     """Idle-phantom predicate on an already-read runner record (fix
-    2026-12-05, incidents 925a37bc / 2804c8f4): the agent died during
+    2026-12-05, incidents two stay-on incidents): the agent died during
     stay-on but its detached heartbeat loop survived, so the runner
     looks idle-and-alive while no worker is behind it. Unlike the
     wedged rule, an idle phantom holds NO message in 2_processing/ —
@@ -924,7 +1001,7 @@ def _production_update_age_s(mid):
 
 def _is_busy_phantom_rec(rec):
     """Busy-phantom predicate on an already-read runner record (fix
-    2026-12-05, incident e5c050bf / a2b495ca): the agent died
+    2026-12-05, incident a mid-generation incident): the agent died
     MID-GENERATION while holding a message in processing[], so neither
     the wedged rule (processing[] must be empty) nor the idle-phantom
     rule (state must be idle) can see it — both assume 'a message in
@@ -1105,7 +1182,7 @@ def heartbeat_loop(uuid):
             missing += 1
             if missing >= 3:
                 return 0
-            time.sleep(10)
+            time.sleep(HEARTBEAT_INTERVAL_S)
             continue
         missing = 0
         if rec.get("state") == "done":
@@ -1114,7 +1191,7 @@ def heartbeat_loop(uuid):
             touch_runner_heartbeat(uuid)
         except Exception:
             pass
-        time.sleep(10)
+        time.sleep(HEARTBEAT_INTERVAL_S)
 
 def _retire_phantom_runner(uuid):
     """Set a phantom (wedged, idle or busy) runner to done so its
@@ -1287,7 +1364,7 @@ def report_progress(runner_id, stage, message_id=None, claim_id=None,
     if processing:
         payload["processing"] = list(processing)
     try:
-        status, body = call("/report_progress", payload, version_headers=True, timeout=10)
+        status, body = call("/report_progress", payload, version_headers=True, timeout=REPORT_PROGRESS_TIMEOUT_S)
     except Exception as e:
         return {"ok": False, "ignored": True, "error": str(e)}
     if status == 200:
@@ -1418,7 +1495,7 @@ def stuck_scan():
     for mid in _ids_in_folder(FOLDER_PENDING):
         p = INBOX_DIR / FOLDER_PENDING / f"{mid}.json"
         age = now - p.stat().st_mtime
-        if age < 60:
+        if age < STUCK_CHAT_AGE_S:
             continue
         try:
             body = json.loads(p.read_text(encoding="utf-8"))
@@ -1438,7 +1515,7 @@ def stuck_scan():
     for mid in _ids_in_folder(FOLDER_PROCESSING):
         p = INBOX_DIR / FOLDER_PROCESSING / f"{mid}.json"
         age = now - p.stat().st_mtime
-        if age < 240:
+        if age < STUCK_PROCESSING_AGE_S:
             continue
         meta = read_meta(mid) or {}
         runner = meta.get("last_runner")
@@ -1492,7 +1569,7 @@ def watcher_tick():
         prev = last.get(uuid) or {}
         prev_stage = prev.get("stage")
         prev_at = prev.get("at", 0)
-        if stage != prev_stage or (stage == "processing" and now - prev_at > 60):
+        if stage != prev_stage or (stage == "processing" and now - prev_at > WATCHER_REPOST_SECS):
             proc = rec.get("processing") or []
             mid = proc[0] if proc else None
             cid = None
@@ -1540,7 +1617,7 @@ def resolve_submit_headers(runner_id=None, worker_chat_id=None):
     Last fallback (2.0.3): the freshest live runner/<uuid>.json (heartbeat
     <15s) — the runner's own status file is the live source of truth."""
     headers = {}
-    chat_id = worker_chat_id or os.environ.get("RELAY_WORKER_CHAT_ID")
+    chat_id = worker_chat_id or _env("RELAY_WORKER_CHAT_ID") or WORKER_CHAT_ID
     if not chat_id:
         try:
             chat_id = load_state().get("worker_chat_id")
@@ -1568,7 +1645,11 @@ def resolve_submit_headers(runner_id=None, worker_chat_id=None):
         headers["X-Runner-Id"] = str(rid)
     return headers
 
-def call(path, payload, with_auth=True, version_headers=False, timeout=30, extra_headers=None):
+def call(path, payload, with_auth=True, version_headers=False, timeout=None, extra_headers=None):
+    if timeout is None:
+        timeout = HTTP_TIMEOUT_S
+    if not BASE:
+        return 0, {"error": "RELAY_HOST not configured: set it in .env (see .env.example)"}
     url = BASE + path
     data = json.dumps(payload).encode()
     req = urllib.request.Request(url, data=data, method="POST")
@@ -1635,10 +1716,10 @@ def submit_with_reclaim(payload, runner_id=None, worker_chat_id=None):
 # ---------- usage / version (code only, never AI) ----------
 
 def compute_usage():
-    tz = ZoneInfo("Asia/Ho_Chi_Minh")
+    tz = ZoneInfo(TIMEZONE)
     now = datetime.now(tz)
     brief = subprocess.run(["subscription-status", "status"],
-                           capture_output=True, text=True, timeout=60).stdout
+                           capture_output=True, text=True, timeout=USAGE_TIMEOUT_S).stdout
     plan = "free" if "does not have a subscription" in brief else "paid"
     m = re.search(r"(\d+)% of free weekly limit", brief)
     used = int(m.group(1)) if m else 0
@@ -1679,7 +1760,7 @@ def compute_usage():
     return notes, text
 
 def build_version_text():
-    tz = ZoneInfo("Asia/Ho_Chi_Minh")
+    tz = ZoneInfo(TIMEZONE)
     state = load_state()
     return json.dumps({"command": "version",
                        "semver": state.get("semver"),
@@ -1696,13 +1777,12 @@ def build_version_text():
 # verbatim, wake a worker for stuck work, wake the patch path. A healthy run
 # stays silent in chat.
 HOOK_LOG_MAX_AGE_S = {
-    "agent-relay-claim": 60,          # polls every 5s
-    "agent-relay-stuck-chat": 120,    # polls every 30s
-    "agent-relay-watchdog": 300,      # polls every 120s
-    "agent-relay-claim-patch": 1200,  # polls every 600s
-    "agent-relay-watcher": 60,        # polls every 10s (2.0.3)
+    "agent-relay-claim": _env_int("RELAY_HOOK_MAX_AGE_CLAIM_S", 60),
+    "agent-relay-stuck-chat": _env_int("RELAY_HOOK_MAX_AGE_STUCK_CHAT_S", 120),
+    "agent-relay-watchdog": _env_int("RELAY_HOOK_MAX_AGE_WATCHDOG_S", 300),
+    "agent-relay-claim-patch": _env_int("RELAY_HOOK_MAX_AGE_CLAIM_PATCH_S", 1200),
+    "agent-relay-watcher": _env_int("RELAY_HOOK_MAX_AGE_WATCHER_S", 60),
 }
-WS_HEARTBEAT_MAX_AGE_S = 180
 
 
 def _hook_log_age_s(hook_id):
@@ -2169,7 +2249,7 @@ def do_claim(wait_seconds=0, save=False):
     a command claim is answered inline and returns {"message": null}."""
     payload = {"wait_seconds": wait_seconds} if wait_seconds else {}
     status, body = call("/claim_message", payload, version_headers=True,
-                        timeout=30 + wait_seconds)
+                        timeout=HTTP_TIMEOUT_S + wait_seconds)
     if status != 200:
         return status, body
     message = (body or {}).get("message")
@@ -2371,11 +2451,11 @@ def _connect_via_proxy_or_direct():
     proxy_url = os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY") \
         or os.environ.get("http_proxy") or os.environ.get("HTTP_PROXY")
     if not proxy_url:
-        return socket.create_connection((HOST, 443), timeout=15)
+        return socket.create_connection((HOST, 443), timeout=WS_CONNECT_TIMEOUT_S)
     u = urllib.parse.urlparse(proxy_url)
     if not u.hostname or not u.port:
-        return socket.create_connection((HOST, 443), timeout=15)
-    sock = socket.create_connection((u.hostname, u.port), timeout=15)
+        return socket.create_connection((HOST, 443), timeout=WS_CONNECT_TIMEOUT_S)
+    sock = socket.create_connection((u.hostname, u.port), timeout=WS_CONNECT_TIMEOUT_S)
     headers = [f"CONNECT {HOST}:443 HTTP/1.1", f"Host: {HOST}:443"]
     if u.username:
         creds = urllib.parse.unquote(u.username or "")
@@ -2417,7 +2497,7 @@ def _ws_on_bell(frame):
     the queue head, which may differ from the bell's message_id/patch_id.
     Bells for another recipient are ignored."""
     kind = frame.get("type")
-    if frame.get("recipient") not in (None, RECIPIENT):
+    if RECIPIENT and frame.get("recipient") not in (None, RECIPIENT):
         return {"bell": kind, "ignored": "recipient_mismatch"}
     if kind == "message_available":
         mid = frame.get("message_id")
@@ -2479,7 +2559,7 @@ def _ws_ping_payload():
 def ws_listen(duration_seconds=0, with_auth=True):
     """Run the WS listener until duration elapses, a 401/4001 stops it,
     or the process is interrupted. Returns an exit code."""
-    backoff = [1, 2, 5, 15, 30]
+    backoff = WS_RECONNECT_BACKOFF_S
     attempt = 0
     started = time.time()
     while True:
@@ -2502,7 +2582,7 @@ def ws_listen(duration_seconds=0, with_auth=True):
             time.sleep(delay)
             continue
         attempt = 0
-        sock.settimeout(90)
+        sock.settimeout(WS_SOCKET_TIMEOUT_S)
         _ws_write_heartbeat("connected")
         last_ping = time.time()
         fragments = []
@@ -2513,7 +2593,7 @@ def ws_listen(duration_seconds=0, with_auth=True):
                     sock.close()
                     print(json.dumps({"ws": "done", "reason": "duration elapsed"}, ensure_ascii=False))
                     return 0
-                if time.time() - last_ping >= 75:
+                if time.time() - last_ping >= WS_PING_INTERVAL_S:
                     _ws_send_frame(sock, 0x9, json.dumps(
                         _ws_ping_payload()).encode())
                     last_ping = time.time()
@@ -2725,7 +2805,8 @@ def self_test():
         h3 = resolve_submit_headers()
         ok3 = "X-Runner-Id" not in h3
         chat = resolve_submit_headers().get("X-Worker-Chat-Id")
-        ok4 = chat == "9a614875-3346-4920-9269-0fffe5ac28f2"
+        expected_chat = WORKER_CHAT_ID or _read_state_value("worker_chat_id")
+        ok4 = bool(expected_chat) and chat == expected_chat
         ok = ok1 and ok2 and ok3 and ok4
         results["submit-headers"] = {"ok": ok, "detail": f"env={ok1} file-fresh={ok2} file-stale-ignored={ok3} chat-from-state={ok4}"}
         g["RUNNER_SESSION_FILE"], g["HEARTBEAT_FILE"], g["INBOX_DIR"] = old_r, old_h, old_i
@@ -3276,8 +3357,8 @@ def self_test():
             shutil.rmtree(tmp, ignore_errors=True)
     except Exception as e:
         results["phantom-wedged"] = {"ok": False, "detail": str(e)}
-    # 14c. idle-phantom detection (fix 2026-12-05, incidents 925a37bc /
-    # 2804c8f4): an idle runner with a fresh heartbeat that holds NO
+    # 14c. idle-phantom detection (fix 2026-12-05, incidents a stay-on incident /
+    # a stay-on incident): an idle runner with a fresh heartbeat that holds NO
     # 2_processing/ message is NOT wedged (14b still holds), but it is
     # an idle phantom when no agent is behind it — non-current with no
     # progress >120s, or current with no progress >300s plus stale
@@ -3361,8 +3442,8 @@ def self_test():
             shutil.rmtree(tmp, ignore_errors=True)
     except Exception as e:
         results["phantom-idle"] = {"ok": False, "detail": str(e)}
-    # 14d. busy-phantom detection (fix 2026-12-05, incident e5c050bf /
-    # a2b495ca): a processing runner with a fresh heartbeat that holds a
+    # 14d. busy-phantom detection (fix 2026-12-05, incident a mid-generation incident /
+    # the pinned voice message): a processing runner with a fresh heartbeat that holds a
     # 2_processing/ message but has not submitted or touched its
     # production stage for >900s is dead mid-generation — neither the
     # wedged rule (processing[] must be empty) nor the idle rule (state
@@ -4053,7 +4134,7 @@ def main():
             print(json.dumps({"http_status": 0, "error": f"no credential yet: {e}"}, ensure_ascii=False))
             return 2
         try:
-            with urllib.request.build_opener(NoRedirect()).open(req, timeout=30) as resp:
+            with urllib.request.build_opener(NoRedirect()).open(req, timeout=HTTP_TIMEOUT_S) as resp:
                 print(json.dumps({"http_status": resp.status, "body": read_json_response(resp)}, ensure_ascii=False))
                 return 0 if resp.status == 400 else 1
         except urllib.error.HTTPError as e:

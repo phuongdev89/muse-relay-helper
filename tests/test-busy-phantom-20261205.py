@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Acceptance tests for Relay 2.0.3 (fix 2026-12-05) — busy-phantom +
-production tracking (incident e5c050bf / a2b495ca).
+production tracking (incident <incident-id> / <pinned-message-id>).
 
 Runs against the REAL relay.py in-process with all state dirs swapped
 to a tmp dir: no network, no token, no live files touched. The gateway
@@ -20,7 +20,7 @@ on the real gateway yet — exactly what production sees today).
     reuse decision is True (upload + submit only, no regenerate);
     when the file is gone -> False (regenerate). The record survives
     the recover + re-collect round-trip.
-24. pin-protected: the pinned voice message a2b495ca (Phương refused
+24. pin-protected: the pinned voice message <pinned-message-id> (Phương refused
     the takeover 2026-12-05 12:04) is NEVER recovered by any automatic
     path — recover_message, recover_scan and watcher_tick all refuse
     it and it stays in 2_processing/ — while its dead runner is still
