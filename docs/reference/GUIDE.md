@@ -1,6 +1,6 @@
 # Relay Gateway — Operator Guide
 
-> Short version: [../README.md](../README.md)
+> Short version: [../../README.md](../../README.md)
 
 This guide describes the local side of the Muse Relay Gateway as it
 ships in version **2.0.4 / patch_seq 8 / version_seq 8**. The gateway
