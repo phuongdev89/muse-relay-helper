@@ -104,7 +104,7 @@ built-in default — without `.env` (or the old `state.json` fallback)
 the calls that need them fail with a clear message instead of
 silently using someone else's ids. Docs and config examples use
 only `<...>` placeholders (`<recipient-id>`, `<worker-chat-id>`,
-`<owner-public-key-b64>`, `<pinned-message-id>`, `<uuid-của-runner>`),
+`<owner-public-key-b64>`, `<pinned-message-id>`, `<runner-uuid>`),
 never a real id or key.
 
 ## Monitoring space
