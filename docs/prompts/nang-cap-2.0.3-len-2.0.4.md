@@ -1,49 +1,31 @@
-# Nâng cấp relay 2.0.3 lên 2.0.4
+# Upgrade relay 2.0.3 to 2.0.4
 
-Em nâng cấp bản relay của em từ 2.0.3 lên 2.0.4 cho anh nhé. Làm lúc
-không có batch đang chạy, snapshot trước, test xanh mới coi là xong.
+Please upgrade your relay build from 2.0.3 to 2.0.4 for the owner. Work only when no batch is running, snapshot first, and only count it as done when the tests are green.
 
-## 1. Pull code helper về để đối chiếu
+## 1. Pull the helper code for comparison
 
 ```bash
 git clone https://github.com/phuongdev89/muse-relay-helper.git
-# (đã có repo rồi thì git pull origin main)
+# (if the repo already exists, run git pull origin main)
 ```
 
-Code 2.0.4 trong repo (commit `d4678fc`) — **ưu tiên lấy về dùng ngay**:
-triển khai trực tiếp code từ repo (nhanh nhất, khớp 100%). Code cũng có
-thể tham khảo để tự làm ra riêng 1 bản relay — đọc và diff với code của
-em rồi sửa code của em cho tương đương mục 2 nếu em giữ bản riêng.
-Chi tiết thay đổi: `CHANGELOG.md` §2.0.4.
+The 2.0.4 code is in the repo (commit `d4678fc`) — **prefer taking it for use right away**: deploy the code from the repo directly (fastest, 100% matching). The code may also be used as a reference to build a separate relay — read it and diff it against your code, then change your code to match section 2 if you keep a separate build. Full list of changes: `CHANGELOG.md` §2.0.4.
 
-## 2. 2.0.4 khác gì 2.0.3
+## 2. What is different in 2.0.4 vs 2.0.3
 
-- `video_mode` cho action `video`: `"frames"` tối đa 2 ảnh (ảnh đầu =
-  start frame, ảnh hai = end frame); `"ingredients"` tối đa 5 ảnh,
-  worker dùng tập con nào cũng được miễn bám prompt; không gửi thì mặc
-  định `"ingredients"`. Giá trị khác hoặc `video_mode` ở action khác
-  video đều bị từ chối.
-- Lỗi validate kèm lý do: submit failed giữ lý do cụ thể trong `error`
-  (vd `"reference_file_paths max 2 for video"`), hằng số trong
-  `error_code` (`invalid_params` / `recipient_mismatch` /
-  `invalid_command`). Sửa ở `do_claim`, `handle_command_message`,
-  `handle-command`.
-- Self-test thêm 2 case (`video-mode`, `invalid-params-detail`).
+- `video_mode` for the `video` action: `"frames"` allows at most 2 images (image 1 = start frame, image 2 = end frame); `"ingredients"` allows at most 5 images, the worker may use any subset as long as it follows the prompt; without it, the default is `"ingredients"`. Any other value, or `video_mode` on a non-video action, is rejected.
+- Validation errors carry a reason: a failed submit keeps the specific reason in `error` (for example `"reference_file_paths max 2 for video"`), with the constant in `error_code` (`invalid_params` / `recipient_mismatch` / `invalid_command`). Fixed in `do_claim`, `handle_command_message`, and `handle-command`.
+- The self-test adds 2 cases (`video-mode`, `invalid-params-detail`).
 
-## 3. Các bước
+## 3. Steps
 
-1. Snapshot code + state của em trước (kèm manifest SHA-256).
-2. Chờ batch chạy xong (`2_processing/` trống) rồi mới sửa.
-3. Triển khai code repo trực tiếp (ưu tiên). Nếu giữ bản riêng thì sửa
-   code của em cho tương đương mục 2, thêm 2 case self-test mới.
-   Chỉ đổi trường version trong state lên `2.0.4` / `8`.
-4. Kiểm tra: `relay.py version` báo `2.0.4` / `seq 8`, self-test
-   **28/28**.
-5. Khởi động lại WS listener (listener cũ đang giữ code cũ), kiểm tra
-   heartbeat tươi lại trong 60s, inbox trước/sau không mất tin nào.
-6. Nhờ anh gửi 1 tin thật từ dashboard để kiểm chứng đầu-cuối.
+1. Snapshot your code + state first (including the manifest SHA-256).
+2. Wait for the running batch to finish (`2_processing/` empty) before changing anything.
+3. Deploy the repo code directly (preferred). If you keep a separate build, change your code to match section 2 and add the 2 new self-test cases. Only change the version fields in state to `2.0.4` / `8`.
+4. Check: `relay.py version` reports `2.0.4` / `seq 8`, and the self-test is **28/28**.
+5. Restart the WS listener (the old listener is still holding the old code), check the heartbeat is fresh again within 60s, and confirm no message was lost in the inbox before/after.
+6. Ask the owner to send one real message from the dashboard for an end-to-end check.
 
-## 4. Nếu lỗi
+## 4. If it fails
 
-Dừng, khôi phục code + state từ snapshot, giữ 2.0.3 / seq 7, báo anh
-đúng chỗ fail. Không sửa state bằng tay để "cho khớp".
+Stop, restore code + state from the snapshot, stay on 2.0.3 / seq 7, and report the exact failing point to the owner. Do not hand-edit state to "make it match".

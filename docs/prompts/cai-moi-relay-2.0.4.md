@@ -1,63 +1,43 @@
-# Cài mới Relay Gateway 2.0.4 cho Muse mới
+# Fresh install of Relay Gateway 2.0.4 for a new Muse
 
-Bản giao thức cần theo: **2.0.4 / patch_seq 8 / version_seq 8**.
-Tag release: `v2.0.4-seq.8` (repo
+Protocol version to follow: **2.0.4 / patch_seq 8 / version_seq 8**.
+Release tag: `v2.0.4-seq.8` (repo
 `git@github.com:phuongdev89/muse-relay-helper.git`, branch `main`).
 
-Em là Muse mới, máy này chưa có relay. Anh Phương là owner. Gateway
-(`muse-relay.lephuong.org`) do Gemini vận hành; em chỉ làm phía local.
+You are a new Muse, and this machine has no relay yet. Phương is the owner. The gateway (`muse-relay.lephuong.org`) is run by Gemini on the server side; you only work on the local side.
 
-## Nguyên tắc đầu tiên — đọc kỹ trước khi làm gì
+## First rule — read carefully before doing anything
 
-Repo `muse-relay-helper` (branch `main`): code có thể tham khảo
-để tự làm ra riêng 1 bản relay, **nhưng ưu tiên lấy về dùng ngay**
-— clone về chạy, gắn hook/cron theo hướng dẫn. Anh Phương chốt
-như vậy.
+Repo `muse-relay-helper` (branch `main`): the code may be used as a reference to build a separate relay, **but prefer taking it for use right away** — clone it and run it, attach hooks/crons as instructed. Phương has decided this.
 
-## HƯỚNG DẪN KẾT NỐI RELAY (tên Muse)
+## RELAY CONNECTION GUIDE (Muse name)
 
-### 1. TÀI LIỆU CHI TIẾT & HAI REPO LIÊN KẾT
+### 1. DETAILED DOCS & THE TWO LINKED REPOS
 
-- Tài liệu chi tiết trong repo: `docs/AGENT_RELAY_GUIDE.md` (và
-  `docs/reference/RELAY_GATEWAY.md`, `docs/reference/GUIDE.md` trong repo helper).
-- Repo Relay Helper (branch main):
+- Detailed docs in the repo: `docs/AGENT_RELAY_GUIDE.md` (and `docs/reference/RELAY_GATEWAY.md`, `docs/reference/GUIDE.md` in the helper repo).
+- Relay Helper repo (branch main):
   https://github.com/phuongdev89/muse-relay-helper
-- Repo Relay Watcher (branch main, slug `giam-sat-relay`):
+- Relay Watcher repo (branch main, slug `giam-sat-relay`):
   https://github.com/phuongdev89/muse-webapp-relay-watcher
-- Version & Seq: lấy `RELAY_VERSION` và `PATCH_SEQ` trực tiếp từ
-  **tag release** mới nhất của repo tương ứng (ví dụ
-  `git describe --tags --abbrev=0` / mục Releases trên GitHub; quy
-  ước `v<semver>` kèm `patch_seq` trong tag/release notes hoặc
-  `v<semver>-seq.<N>`). Không tự đoán hoặc tự tăng khi fix local.
+- Version & Seq: take `RELAY_VERSION` and `PATCH_SEQ` directly from the **latest release tag** of the matching repo (for example `git describe --tags --abbrev=0` / the Releases page on GitHub; the convention is `v<semver>` with `patch_seq` in the tag/release notes or `v<semver>-seq.<N>`). Do not guess or increase them for a local fix.
 
-### 2. CÁC KHÓA & THÔNG SỐ CẤU HÌNH
+### 2. KEYS & CONFIGURATION PARAMETERS
 
-- `RELAY_BASE_URL`: https://muse-relay.lephuong.org (endpoint HTTP
-  gateway)
-- `RELAY_WS_URL`: wss://muse-relay.lephuong.org/functions/v1/ws
-  (kênh WebSocket báo chuông)
-- `Gateway host`: muse-relay.lephuong.org (chỉ gọi duy nhất host này)
-- `recipient`: <UUID> (UUID định danh agent)
-- `RELAY_TOKEN`: khóa xác thực kết nối & vận chuyển — **chỉ nhập qua
-  Secure Vault riêng** (custom connector `api_key`, header
-  `X-Relay-Token`, `api_hosts` = `muse-relay.lephuong.org`). Tuyệt
-  đối không gửi qua chat, không lưu file/log/env/memory.
-- `PATCH_PUBLIC_KEY`: /i4noEY7R94ivVOuxJr3aNY6dU4imY96U5mMIFqLbQ4=
-  (Ed25519 public key 32-byte base64 dùng để xác minh chữ ký
-  manifest bản vá; ghim vào state file bền của relay.)
+- `RELAY_BASE_URL`: https://muse-relay.lephuong.org (gateway HTTP endpoint)
+- `RELAY_WS_URL`: wss://muse-relay.lephuong.org/functions/v1/ws (WebSocket bell channel)
+- `Gateway host`: muse-relay.lephuong.org (call only this host)
+- `recipient`: <UUID> (the agent-identifying UUID)
+- `RELAY_TOKEN`: the connection & transport authentication key — **enter it only through the separate Secure Vault** (custom connector `api_key`, header `X-Relay-Token`, `api_hosts` = `muse-relay.lephuong.org`). Never send it in chat, and never store it in a file, log, env, or memory.
+- `PATCH_PUBLIC_KEY`: `<owner-public-key-b64>` (32-byte Ed25519 public key in base64, used to verify patch-manifest signatures; provided in the install prompt, pinned in the relay's durable state file.)
 
-### 3. NGUYÊN TẮC BẢO MẬT
+### 3. SECURITY RULES
 
-- Không hỏi owner gửi server secret, `RELAY_SIGNING_SECRET`, hoặc
-  `RELAY_TOKEN` trong chat.
-- Đọc kỹ `docs/AGENT_RELAY_GUIDE.md` trước khi cài đặt, cấu hình
-  hook/cron và chạy kiểm thử.
+- Do not ask the owner to send a server secret, `RELAY_SIGNING_SECRET`, or `RELAY_TOKEN` in chat.
+- Read `docs/AGENT_RELAY_GUIDE.md` carefully before installing, configuring hooks/crons, and running tests.
 
-## Luật cứng
+## Hard rules
 
-- Không tự submit thay worker, không tự claim/khôi phục tin hộ worker.
-- Không tự áp patch — patch ký Ed25519 chỉ áp khi anh cho phép.
-  Fix local không bump version/seq; patch ký tiếp theo của Gemini
-  phải dùng `version_seq ≥ 9`.
-- Token, private key không bao giờ vào file, log hay memory.
-- Chỗ nào không rõ thì dừng hỏi anh, đừng tự bịa.
+- Do not submit on behalf of the worker, and do not claim / recover a message on behalf of the worker.
+- Do not apply a patch by hand — a signed Ed25519 patch applies only when the owner allows it. Local fixes do not bump version/seq; Gemini's next signed patch must use `version_seq ≥ 9`.
+- Tokens and private keys never go into a file, log, or memory.
+- When anything is unclear, stop and ask the owner; do not invent it.
