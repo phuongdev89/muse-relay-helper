@@ -257,13 +257,13 @@ aspect_ratio "9:16|16:9|1:1|4:5|3:4" cho image/chat hoặc "9:16|16:9" cho
 video; count 1-4; duration_seconds 5-10; resource_type
 "auto|none|image|video|document|archive"; output_format
 "auto|md|txt|csv|docx|xlsx|zip"; reference_file_paths là gw://<uuid>/<name>,
-tối đa 4 cho image/chat, tối đa 2 cho video ở chế độ frames (mặc định),
-tối đa 5 cho video ở chế độ ingredients.
+tối đa 4 cho image/chat, tối đa 2 cho video ở chế độ frames,
+tối đa 5 cho video ở chế độ ingredients (mặc định).
 video_mode (chỉ cho action video, 2.0.4): "frames" — ảnh tham chiếu là
 start/end frame: ảnh đầu tiên là start frame, ảnh thứ hai là end frame,
 tối đa 2 ảnh; "ingredients" — ảnh tham chiếu để tạo video: tối đa 5 ảnh,
 worker được dùng bất kỳ tập con nào, không bắt buộc dùng hết, nhưng phải
-bám theo prompt. Không gửi video_mode thì mặc định là "frames".
+bám theo prompt. Không gửi video_mode thì mặc định là "ingredients".
 Lỗi validate (2.0.4): khi params không hợp lệ, submit failed với
 error_code "invalid_params" (hoặc "recipient_mismatch", "invalid_command")
 và error là lý do cụ thể (vd "reference_file_paths max 2 for video") để

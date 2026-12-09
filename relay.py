@@ -1962,12 +1962,12 @@ def validate_params(message):
         # 2.0.4 video_mode: frames = start/end frames (max 2 refs, first is
         # start frame, second is end frame); ingredients = reference images
         # for generation (max 5, worker may use any subset, must follow the
-        # prompt). No video_mode on a video request defaults to frames.
+        # prompt). No video_mode on a video request defaults to ingredients.
         mode = params.get("video_mode")
         if action == "video":
             if mode is not None and mode not in ("frames", "ingredients"):
                 return "video_mode must be 'frames' or 'ingredients'"
-            limit = 5 if mode == "ingredients" else 2
+            limit = 2 if mode == "frames" else 5
         else:
             if mode is not None:
                 return "video_mode only for video"
@@ -3851,7 +3851,7 @@ def self_test():
     except Exception as e:
         results["supervisor-check-v2"] = {"ok": False, "detail": str(e)}
     # 24. video_mode (2.0.4): frames max 2 refs, ingredients max 5, no mode
-    # defaults to frames (max 2); bad mode and mode on image rejected.
+    # defaults to ingredients (max 5); bad mode and mode on image rejected.
     try:
         def _vmsg(mode, nrefs, action="video"):
             refs = [f"gw://u/f{i}.png" for i in range(nrefs)]
@@ -3866,7 +3866,8 @@ def self_test():
             ("ingredients-5-ok", validate_params(_vmsg("ingredients", 5)) is None),
             ("ingredients-6-no", validate_params(_vmsg("ingredients", 6)) is not None),
             ("default-2-ok", validate_params(_vmsg(None, 2)) is None),
-            ("default-3-no", validate_params(_vmsg(None, 3)) is not None),
+            ("default-5-ok", validate_params(_vmsg(None, 5)) is None),
+            ("default-6-no", validate_params(_vmsg(None, 6)) is not None),
             ("bad-mode-no", validate_params(_vmsg("other", 1)) is not None),
             ("mode-on-image-no", validate_params(_vmsg("frames", 1, action="image")) is not None),
         ]
@@ -3880,21 +3881,27 @@ def self_test():
     try:
         bad = {"id": "m1", "claim_id": "c1", "action": "video",
                "params": {"prompt": "x", "aspect_ratio": "9:16",
-                          "duration_seconds": 10,
+                          "duration_seconds": 10, "video_mode": "frames",
                           "reference_file_paths": ["gw://u/a.png", "gw://u/b.png", "gw://u/c.png"]}}
         err = validate_params(bad)
         p1 = failed_payload(bad, err, error_code="invalid_params")
         ok1 = (err == "reference_file_paths max 2 for video"
                and p1["status"] == "failed" and p1["error"] == err
                and p1["error_code"] == "invalid_params")
+        bad_default = {"id": "m1b", "claim_id": "c1b", "action": "video",
+                       "params": {"prompt": "x", "aspect_ratio": "9:16",
+                                  "duration_seconds": 10,
+                                  "reference_file_paths": [f"gw://u/f{i}.png" for i in range(6)]}}
+        err_default = validate_params(bad_default)
+        ok1b = err_default == "reference_file_paths max 5 for video"
         bad_cmd = {"id": "m2", "claim_id": "c2", "action": "command",
                    "params": {"command": "version", "prompt": "/usage"}}
         _pl, err2 = build_command_payload(bad_cmd)
         p2 = failed_payload(bad_cmd, err2 or "invalid_command", error_code="invalid_command")
         ok2 = (err2 is not None and p2["error"] == err2
                and p2["error_code"] == "invalid_command")
-        ok = ok1 and ok2
-        results["invalid-params-detail"] = {"ok": ok, "detail": f"video={ok1} command={ok2} err={err!r} err2={err2!r}"}
+        ok = ok1 and ok1b and ok2
+        results["invalid-params-detail"] = {"ok": ok, "detail": f"video={ok1} default={ok1b} command={ok2} err={err!r} err2={err2!r}"}
     except Exception as e:
         results["invalid-params-detail"] = {"ok": False, "detail": str(e)}
     return results, all(v["ok"] for v in results.values())
