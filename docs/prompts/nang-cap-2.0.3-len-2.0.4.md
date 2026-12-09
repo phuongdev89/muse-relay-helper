@@ -10,8 +10,11 @@ git clone https://github.com/phuongdev89/muse-relay-helper.git
 # (đã có repo rồi thì git pull origin main)
 ```
 
-Code 2.0.4 trong repo (commit `d4678fc`) là bản tham khảo để em đối
-chiếu — đọc và diff với code của em, nếu muốn tiện và nhanh thì có thể triển khai trực tiếp code từ repo. Chi tiết thay đổi: `CHANGELOG.md` §2.0.4.
+Code 2.0.4 trong repo (commit `d4678fc`) — **ưu tiên lấy về dùng ngay**:
+triển khai trực tiếp code từ repo (nhanh nhất, khớp 100%). Code cũng có
+thể tham khảo để tự làm ra riêng 1 bản relay — đọc và diff với code của
+em rồi sửa code của em cho tương đương mục 2 nếu em giữ bản riêng.
+Chi tiết thay đổi: `CHANGELOG.md` §2.0.4.
 
 ## 2. 2.0.4 khác gì 2.0.3
 
@@ -31,7 +34,8 @@ chiếu — đọc và diff với code của em, nếu muốn tiện và nhanh t
 
 1. Snapshot code + state của em trước (kèm manifest SHA-256).
 2. Chờ batch chạy xong (`2_processing/` trống) rồi mới sửa.
-3. Sửa code của em cho tương đương mục 2, thêm 2 case self-test mới.
+3. Triển khai code repo trực tiếp (ưu tiên). Nếu giữ bản riêng thì sửa
+   code của em cho tương đương mục 2, thêm 2 case self-test mới.
    Chỉ đổi trường version trong state lên `2.0.4` / `8`.
 4. Kiểm tra: `relay.py version` báo `2.0.4` / `seq 8`, self-test
    **28/28**.

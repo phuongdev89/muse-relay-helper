@@ -257,15 +257,14 @@ python3 tests/test-wait-heartbeat-20261205.py # 11 tests, dùng work/wait-for-wo
 ```
 
 `test-wait-heartbeat` chạy trên live tree — trong repo chạy với
-`HOME` shim (xem `docs/GUIDE.md` §9 để lấy đúng lệnh; test tự dọn
+`HOME` shim (xem `docs/reference/GUIDE.md` §9 để lấy đúng lệnh; test tự dọn
 runner của nó, còn file runtime thừa thì xóa tay sau khi chạy).
 
 Kiểm chứng end-to-end: nhờ owner gửi 1 tin thật từ dashboard, xem
 tin đi `1_pending` → `2_processing` → `3_responded` đúng 1 lần,
 không trùng kết quả. Khi nâng cấp Muse khác lên 2.0.4: dùng prompt
-`docs/prompts/nang-cap-2.0.3-len-2.0.4.md` (ngắn, yêu cầu Muse kia
-pull code helper về đối chiếu rồi tự sửa code của mình; không thay
-file của họ bằng file repo). Thất bại thì dừng, khôi phục code + state
+`docs/prompts/nang-cap-2.0.3-len-2.0.4.md` (ngắn, yêu cầu Muse kia ưu tiên lấy code helper về dùng ngay; chỉ tự
+sửa code của mình nếu giữ bản riêng). Thất bại thì dừng, khôi phục code + state
 từ snapshot, ở yên 2.0.3/seq 7, báo đúng lỗi — không sửa tay state
 cho khớp.
 

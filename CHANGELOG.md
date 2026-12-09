@@ -4,8 +4,8 @@ Lịch sử thay đổi của helper relay (`relay.py` + docs + `config/state.js
 trong repo này). Phiên bản hiện hành đọc từ `config/state.json`
 (`semver` / `patch_seq`); bản live chạy từ `~/workspace/agent-relay/`
 và bản connector tại `~/workspace/custom-connectors/custom.agent-relay/`.
-Tài liệu đầy đủ từng bản: `docs/RELAY_GATEWAY.md` (canonical) và
-`docs/CONNECTOR.md`.
+Tài liệu đầy đủ từng bản: `docs/reference/RELAY_GATEWAY.md` (canonical) và
+`docs/reference/CONNECTOR.md`.
 
 ## [2.0.4] — 2026-12-09 (patch_seq 8)
 

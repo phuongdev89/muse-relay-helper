@@ -9,18 +9,17 @@ Em là Muse mới, máy này chưa có relay. Anh Phương là owner. Gateway
 
 ## Nguyên tắc đầu tiên — đọc kỹ trước khi làm gì
 
-Repo `muse-relay-helper` (branch `main`) **CHỈ ĐỂ THAM KHẢO**.
-Không clone về chạy, không copy file của nó vào máy em, không gắn
-hook/cron của nó sang máy em. Đọc nó để hiểu giao thức + thiết kế,
-rồi **tự code riêng một bản relay client cho mình**, theo stack và môi
-trường của em. Anh Phương chốt như vậy.
+Repo `muse-relay-helper` (branch `main`): code có thể tham khảo
+để tự làm ra riêng 1 bản relay, **nhưng ưu tiên lấy về dùng ngay**
+— clone về chạy, gắn hook/cron theo hướng dẫn. Anh Phương chốt
+như vậy.
 
 ## HƯỚNG DẪN KẾT NỐI RELAY (tên Muse)
 
 ### 1. TÀI LIỆU CHI TIẾT & HAI REPO LIÊN KẾT
 
 - Tài liệu chi tiết trong repo: `docs/AGENT_RELAY_GUIDE.md` (và
-  `docs/RELAY_GATEWAY.md`, `docs/GUIDE.md` trong repo helper).
+  `docs/reference/RELAY_GATEWAY.md`, `docs/reference/GUIDE.md` trong repo helper).
 - Repo Relay Helper (branch main):
   https://github.com/phuongdev89/muse-relay-helper
 - Repo Relay Watcher (branch main, slug `giam-sat-relay`):

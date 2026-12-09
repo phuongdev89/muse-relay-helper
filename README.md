@@ -7,7 +7,7 @@ HTTP, runs them through a five-folder pipeline, and submits results
 back. A set of hooks (claim, stuck-chat, watcher, watchdog, supervisor)
 keeps the worker awake, recovers stuck work, and reports health.
 
-> Full guide: [docs/GUIDE.md](docs/GUIDE.md)
+> Full guide: [docs/reference/GUIDE.md](docs/reference/GUIDE.md)
 
 **Version: see the latest release tag** (`git describe --tags --abbrev=0`
 after cloning, or the Releases page on GitHub). This README carries no
@@ -28,11 +28,11 @@ directly by the owner, so they are not part of this flow.
    Report PASS/FAIL with evidence before going live. This file is
    always the current version's checklist; when the version bumps,
    the old one moves to `docs/checklist/<old-version>.md`.
-4. **Reference when needed:** `docs/RELAY_GATEWAY.md` (canonical
-   spec), `docs/RELAY_GATEWAY_PROMPT_rev6.md` (worker prompt),
-   `docs/CONNECTOR.md` (connector reference),
-   `docs/PIPELINE_V2_SPEC.md` (pipeline v2 design),
-   `docs/GUIDE.md` (operator guide for day-to-day runs).
+4. **Reference when needed:** `docs/reference/RELAY_GATEWAY.md` (canonical
+   spec), `docs/reference/RELAY_GATEWAY_PROMPT_rev6.md` (worker prompt),
+   `docs/reference/CONNECTOR.md` (connector reference),
+   `docs/reference/PIPELINE_V2_SPEC.md` (pipeline v2 design),
+   `docs/reference/GUIDE.md` (operator guide for day-to-day runs).
 5. **Deploy the watcher webapp** (separate repo):
    https://github.com/phuongdev89/muse-webapp-relay-watcher —
    follow its README, then enable the scheduled task **Relay watcher**
@@ -72,7 +72,7 @@ Runtime directories (`inbox/`, `work/` state files, `patches/`,
    (`wait-for-work.sh 600`), then reports and sleeps. It rotates after
    50 submitted turns.
 
-Full details: [docs/GUIDE.md](docs/GUIDE.md).
+Full details: [docs/reference/GUIDE.md](docs/reference/GUIDE.md).
 
 ## Quickstart
 
@@ -86,7 +86,7 @@ cd muse-relay-helper
 #    it stays in the Secure Vault (connector custom.agent-relay).
 #    The live tree needs its own copy at ~/workspace/agent-relay/.env.
 cp .env.example .env
-# 2. Deploy to the live paths (see docs/GUIDE.md — the live tree lives at
+# 2. Deploy to the live paths (see docs/reference/GUIDE.md — the live tree lives at
 # ~/workspace/agent-relay and the connector copy at
 # ~/workspace/custom-connectors/custom.agent-relay/bin/relay.py).
 # Wire the hooks (~/hooks/definitions/agent-relay-*.json) and the
@@ -130,7 +130,7 @@ python3 tests/test-wait-heartbeat-20261205.py  # stay-on heartbeat (11 tests)
 
 The wait-heartbeat test is written for the live tree layout; in this
 repo run it with a `HOME` shim so all of its writes land inside the
-repo (see `docs/GUIDE.md` — *Testing*).
+repo (see `docs/reference/GUIDE.md` — *Testing*).
 
 ## Ghost runners: wedged vs idle phantom
 
