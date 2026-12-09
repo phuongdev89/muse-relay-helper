@@ -10,7 +10,7 @@ việc kẹt và báo cáo sức khỏe.
 > Bản tiếng Anh: [README.md](README.md) ·
 > Hướng dẫn đầy đủ: [docs/GUIDE.vi.md](docs/GUIDE.vi.md) · [docs/GUIDE.md](docs/GUIDE.md)
 
-**Phiên bản hiện tại: 2.0.3 / patch_seq 7 / version_seq 7.**
+**Phiên bản hiện tại: 2.0.4 / patch_seq 8 / version_seq 8.**
 Fix local **không** tăng version (xem *Quy tắc version* bên dưới).
 
 ## Luồng đọc — triển khai theo thứ tự này
@@ -39,8 +39,8 @@ Fix local **không** tăng version (xem *Quy tắc version* bên dưới).
 9. **Kiểm chứng**: chạy test (mục Test bên dưới) và gửi 1 tin thật
    từ dashboard để xác nhận vòng lặp đầy đủ.
 
-Cài đặt bằng Muse: `docs/prompts/cai-moi-relay-2.0.3.md` (cài mới)
-hoặc `docs/prompts/nang-cap-2.0.2-len-2.0.3.md` (nâng cấp từ 2.0.2) —
+Cài đặt bằng Muse: `docs/prompts/cai-moi-relay-2.0.4.md` (cài mới)
+hoặc `docs/prompts/nang-cap-2.0.3-len-2.0.4.md` (nâng cấp từ 2.0.3) —
 prompt tham khảo; tự code riêng.
 
 ## Bố cục
@@ -155,9 +155,9 @@ heartbeat tách ra vẫn giữ `last_heartbeat` tươi. Watcher biết 2 loại:
 
 ## Quy tắc version
 
-- **Fix local không bao giờ tăng version.** Cây này giữ 2.0.3 / seq 7
+- **Fix local không bao giờ tăng version.** Cây này giữ 2.0.4 / seq 8
   cho tới khi có patch ký nói khác.
-- **Seq 8 để dành** cho patch ký tiếp theo từ Gemini
+- **Seq 9 để dành** cho patch ký tiếp theo từ Gemini
   (Ed25519, `relay_patch.py` verify trước khi apply).
 
 ## Bảo mật

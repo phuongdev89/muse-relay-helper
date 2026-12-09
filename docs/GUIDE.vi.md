@@ -4,7 +4,7 @@
 > Bản ngắn: [../README.vi.md](../README.vi.md)
 
 Hướng dẫn này mô tả phía local của Muse Relay Gateway đúng như bản
-**2.0.3 / patch_seq 7 / version_seq 7**. Bản thân gateway
+**2.0.4 / patch_seq 8 / version_seq 8**. Bản thân gateway
 (`muse-relay.lephuong.org`) do Gemini ("Gehihi") vận hành; repo này
 là code phía owner: claim, chạy việc, submit, giám sát.
 
@@ -229,10 +229,10 @@ của chúng đã rời `2_processing/`). Không bao giờ đụng `0_exception/
 
 ## 8. Quy tắc version
 
-- **Fix local không bao giờ tăng version.** Cây này giữ 2.0.3 /
-  patch_seq 7 / version_seq 7 cho tới khi có patch ký nói khác —
+- **Fix local không bao giờ tăng version.** Cây này giữ 2.0.4 /
+  patch_seq 8 / version_seq 8 cho tới khi có patch ký nói khác —
   các Muse khác chưa nâng cấp.
-- **Seq 8 để dành** cho patch ký tiếp theo từ Gemini. Patch ký tới
+- **Seq 9 để dành** cho patch ký tiếp theo từ Gemini. Patch ký tới
   dưới dạng envelope Ed25519, `relay_patch.py` verify bằng public
   key của owner trong `.env` (`RELAY_OWNER_PUBLIC_KEY_B64`, fallback
   `config/state.json`; luật đầy đủ của kênh vá: RELAY_GATEWAY.md §4),

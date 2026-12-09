@@ -10,7 +10,7 @@ keeps the worker awake, recovers stuck work, and reports health.
 > Vietnamese version: [README.vi.md](README.vi.md) ·
 > Full guide: [docs/GUIDE.md](docs/GUIDE.md) · [docs/GUIDE.vi.md](docs/GUIDE.vi.md)
 
-**Current version: 2.0.3 / patch_seq 7 / version_seq 7.**
+**Current version: 2.0.4 / patch_seq 8 / version_seq 8.**
 Local fixes do **not** bump the version (see *Versioning* below).
 
 ## Reading flow — deploy in this order
@@ -43,9 +43,9 @@ to the code before reading the spec.
 9. **Verify**: run the tests (§ Tests below) and send one real message
    from the dashboard to confirm the full loop.
 
-Installing by a Muse: `docs/prompts/cai-moi-relay-2.0.3.md` (fresh
-install) or `docs/prompts/nang-cap-2.0.2-len-2.0.3.md` (upgrade from
-2.0.2) — reference-only prompts; build your own implementation.
+Installing by a Muse: `docs/prompts/cai-moi-relay-2.0.4.md` (fresh
+install) or `docs/prompts/nang-cap-2.0.3-len-2.0.4.md` (upgrade from
+2.0.3) — reference-only prompts; build your own implementation.
 
 ## Layout
 
@@ -163,9 +163,9 @@ kinds:
 ## Versioning
 
 - **Local fixes never bump the version.** This tree stays at
-  2.0.3 / seq 7 until a signed patch says otherwise.
-- **Seq 8 is reserved** for the next Gemini-signed patch
-  (Ed25519, verified by `relay_patch.py`).
+  2.0.4 / seq 8 until a signed patch says otherwise.
+- **Seq 9 is reserved** for the next patch
+  (Ed25519-signed, verified by `relay_patch.py`).
 
 ## Security
 

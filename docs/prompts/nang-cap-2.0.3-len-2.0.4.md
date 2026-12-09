@@ -1,21 +1,17 @@
 # Nâng cấp relay 2.0.3 lên 2.0.4
 
-> Chỉ gửi cho các Muse đang chạy 2.0.3 / seq 7. Muse nào đã ở 2.0.4
-> thì bỏ qua.
-
 Em nâng cấp bản relay của em từ 2.0.3 lên 2.0.4 cho anh nhé. Làm lúc
 không có batch đang chạy, snapshot trước, test xanh mới coi là xong.
 
 ## 1. Pull code helper về để đối chiếu
 
 ```bash
-git clone git@github.com:phuongdev89/muse-relay-helper.git
+git clone https://github.com/phuongdev89/muse-relay-helper.git
 # (đã có repo rồi thì git pull origin main)
 ```
 
 Code 2.0.4 trong repo (commit `d4678fc`) là bản tham khảo để em đối
-chiếu — đọc và diff với code của em, đừng thay file của em bằng file
-repo. Chi tiết thay đổi: `CHANGELOG.md` §2.0.4.
+chiếu — đọc và diff với code của em, nếu muốn tiện và nhanh thì có thể triển khai trực tiếp code từ repo. Chi tiết thay đổi: `CHANGELOG.md` §2.0.4.
 
 ## 2. 2.0.4 khác gì 2.0.3
 
