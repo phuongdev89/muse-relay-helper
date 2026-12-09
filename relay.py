@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Agent Relay Gateway helper, version 2.0.3 (patch_seq 7).
+"""Agent Relay Gateway helper, version 2.0.4 (patch_seq 8).
 
 All deployment values (host, recipient, chat ids, owner public key,
 paths, thresholds) come from `.env` (see `.env.example`) — never from
@@ -1959,7 +1959,19 @@ def validate_params(message):
     if refs is not None:
         if not isinstance(refs, list):
             return "reference_file_paths must be a list"
-        limit = 2 if action == "video" else 4
+        # 2.0.4 video_mode: frames = start/end frames (max 2 refs, first is
+        # start frame, second is end frame); ingredients = reference images
+        # for generation (max 5, worker may use any subset, must follow the
+        # prompt). No video_mode on a video request defaults to frames.
+        mode = params.get("video_mode")
+        if action == "video":
+            if mode is not None and mode not in ("frames", "ingredients"):
+                return "video_mode must be 'frames' or 'ingredients'"
+            limit = 5 if mode == "ingredients" else 2
+        else:
+            if mode is not None:
+                return "video_mode only for video"
+            limit = 4
         if len(refs) > limit:
             return f"reference_file_paths max {limit} for {action}"
         for r in refs:
@@ -2236,7 +2248,11 @@ def handle_command_message(message):
     outcome is 'submitted' or 'needs-worker'."""
     payload, err = build_command_payload(message)
     if payload is None:
-        ok, _st, body, _note = submit_with_reclaim(failed_payload(message, "invalid_command"))
+        # 2.0.4: keep the validation detail in `error` so the gateway can
+        # tell the owner what to fix; `error_code` stays the constant.
+        ok, _st, body, _note = submit_with_reclaim(
+            failed_payload(message, err or "invalid_command",
+                           error_code="invalid_command"))
         return ("submitted", body) if ok else ("needs-worker", body)
     ok, _st, body, _note = submit_with_reclaim(payload)
     return ("submitted", body) if ok else ("needs-worker", body)
@@ -2274,9 +2290,13 @@ def do_claim(wait_seconds=0, save=False):
     err = validate_params(message)
     if err:
         # recipient mismatch / invalid params: answer failed in code, do
-        # not hand the claim to a worker.
+        # not hand the claim to a worker. 2.0.4: submit the validation
+        # detail in `error` (e.g. "reference_file_paths max 2 for video")
+        # so the gateway can tell the owner what to fix; `error_code`
+        # stays the machine-readable constant.
         code = "recipient_mismatch" if err == "recipient_mismatch" else "invalid_params"
-        ok, _st, resp, _n = submit_with_reclaim(failed_payload(message, code))
+        ok, _st, resp, _n = submit_with_reclaim(
+            failed_payload(message, err, error_code=code))
         if ok:
             return status, {"message": None}
         return status, body
@@ -3830,6 +3850,53 @@ def self_test():
             shutil.rmtree(tmp, ignore_errors=True)
     except Exception as e:
         results["supervisor-check-v2"] = {"ok": False, "detail": str(e)}
+    # 24. video_mode (2.0.4): frames max 2 refs, ingredients max 5, no mode
+    # defaults to frames (max 2); bad mode and mode on image rejected.
+    try:
+        def _vmsg(mode, nrefs, action="video"):
+            refs = [f"gw://u/f{i}.png" for i in range(nrefs)]
+            p = {"prompt": "x", "aspect_ratio": "9:16", "duration_seconds": 10,
+                 "reference_file_paths": refs}
+            if mode is not None:
+                p["video_mode"] = mode
+            return {"action": action, "recipient": RECIPIENT, "params": p}
+        cases = [
+            ("frames-2-ok", validate_params(_vmsg("frames", 2)) is None),
+            ("frames-3-no", validate_params(_vmsg("frames", 3)) is not None),
+            ("ingredients-5-ok", validate_params(_vmsg("ingredients", 5)) is None),
+            ("ingredients-6-no", validate_params(_vmsg("ingredients", 6)) is not None),
+            ("default-2-ok", validate_params(_vmsg(None, 2)) is None),
+            ("default-3-no", validate_params(_vmsg(None, 3)) is not None),
+            ("bad-mode-no", validate_params(_vmsg("other", 1)) is not None),
+            ("mode-on-image-no", validate_params(_vmsg("frames", 1, action="image")) is not None),
+        ]
+        ok = all(v for _, v in cases)
+        results["video-mode"] = {"ok": ok, "detail": "; ".join(f"{n}={v}" for n, v in cases)}
+    except Exception as e:
+        results["video-mode"] = {"ok": False, "detail": str(e)}
+    # 25. invalid-params detail (2.0.4): a failed submit keeps the
+    # validation reason in `error` and the constant in `error_code`,
+    # so the gateway can tell the owner what to fix.
+    try:
+        bad = {"id": "m1", "claim_id": "c1", "action": "video",
+               "params": {"prompt": "x", "aspect_ratio": "9:16",
+                          "duration_seconds": 10,
+                          "reference_file_paths": ["gw://u/a.png", "gw://u/b.png", "gw://u/c.png"]}}
+        err = validate_params(bad)
+        p1 = failed_payload(bad, err, error_code="invalid_params")
+        ok1 = (err == "reference_file_paths max 2 for video"
+               and p1["status"] == "failed" and p1["error"] == err
+               and p1["error_code"] == "invalid_params")
+        bad_cmd = {"id": "m2", "claim_id": "c2", "action": "command",
+                   "params": {"command": "version", "prompt": "/usage"}}
+        _pl, err2 = build_command_payload(bad_cmd)
+        p2 = failed_payload(bad_cmd, err2 or "invalid_command", error_code="invalid_command")
+        ok2 = (err2 is not None and p2["error"] == err2
+               and p2["error_code"] == "invalid_command")
+        ok = ok1 and ok2
+        results["invalid-params-detail"] = {"ok": ok, "detail": f"video={ok1} command={ok2} err={err!r} err2={err2!r}"}
+    except Exception as e:
+        results["invalid-params-detail"] = {"ok": False, "detail": str(e)}
     return results, all(v["ok"] for v in results.values())
 
 def main():
@@ -4093,7 +4160,9 @@ def main():
             print(json.dumps(payload, ensure_ascii=False))
             return 0
         if payload is None:
-            ok, status, resp, _n = submit_with_reclaim(failed_payload(message, "invalid_command"))
+            ok, status, resp, _n = submit_with_reclaim(
+                failed_payload(message, err or "invalid_command",
+                               error_code="invalid_command"))
             if ok:
                 note_submit_done(a.runner_id, msg_id, "failed")
                 cleanup_after_submit(msg_id, status="failed", failed_reason="invalid_command")

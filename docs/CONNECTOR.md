@@ -1,4 +1,4 @@
-# Agent Relay Gateway — CONNECTOR.md (2.0.3 / patch_seq 7)
+# Agent Relay Gateway — CONNECTOR.md (2.0.4 / patch_seq 8)
 
 Relay Gateway kết nối app/dashboard của owner với Muse: owner gửi yêu cầu,
 Muse nhận việc qua WebSocket (chính) hoặc HTTP Long-Poll (dự phòng), xử lý,
@@ -10,6 +10,13 @@ RELAY_SIGNING_SECRET hoặc RELAY_TOKEN trong chat.
 - Kết nối (host, recipient, RELAY_TOKEN qua Secure Vault, PATCH_PUBLIC_KEY):
   xem RELAY_GATEWAY.md §1. Helper chỉ đọc token qua connector đã đăng ký.
   Mọi request mang credential tắt redirect; chỉ gọi muse-relay.lephuong.org.
+
+- Bản 2.0.4 (2026-12-09): thêm `video_mode` cho action video
+  ("frames" tối đa 2 ảnh start/end, "ingredients" tối đa 5 ảnh tham chiếu)
+  và submit failed khi validate lỗi giữ lý do cụ thể trong `error`,
+  hằng số trong `error_code` — chi tiết: RELAY_GATEWAY.md §5.
+  Seq 8 đã dùng cho bản này (lệnh trực tiếp của owner), patch có chữ ký
+  tiếp theo từ Gemini phải có version_seq >= 9.
 
 ## Helper
 

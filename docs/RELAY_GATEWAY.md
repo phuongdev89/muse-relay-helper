@@ -1,4 +1,4 @@
-# HƯỚNG DẪN KẾT NỐI RELAY GATEWAY — BẢN CANONICAL (Muse) — v2.0.3 / patch_seq 7
+# HƯỚNG DẪN KẾT NỐI RELAY GATEWAY — BẢN CANONICAL (Muse) — v2.0.4 / patch_seq 8
 
 > Upgrade thẳng từ 1.1.2/seq3 lên 2.0.0/seq4, không qua OTA trung gian.
 > Snapshot pre-cutover: ~/workspace/agent-relay/snapshots/pre-cutover-1.1.2-seq3/
@@ -19,13 +19,14 @@
   (32 byte thô base64; fingerprint SHA-256
   <owner-public-key-sha256>).
   Không đúng định dạng hoặc fingerprint không khớp thì dừng báo owner.
-- State: ~/workspace/agent-relay/config/state.json — RELAY_VERSION 2.0.3,
-  PATCH_SEQ 7, LAST_SEEN_PATCH_SEQ 7, used_nonces hợp nhất từ hệ cũ,
+- State: ~/workspace/agent-relay/config/state.json — RELAY_VERSION 2.0.4,
+  PATCH_SEQ 8, LAST_SEEN_PATCH_SEQ 8, used_nonces hợp nhất từ hệ cũ,
   snapshots 0/2/3 giữ nguyên + pre-cutover + "4": "4-2.0.0" (baseline
   tạo ở cutover 2026-12-02 00:07, manifest SHA-256 đã verify 12/12) +
   "5": "5-2.0.1" + "6": "6-2.0.2" (stop/new commands, 2026-12-03) +
-  "7": "7-2.0.3" (pipeline v2, 2026-12-05).
-  Patch tiếp theo cho recipient này phải có version_seq >= 8.
+  "7": "7-2.0.3" (pipeline v2, 2026-12-05) +
+  "8": "8-2.0.4" (video_mode frames/ingredients + invalid_params kèm lý do, 2026-12-09).
+  Patch tiếp theo cho recipient này phải có version_seq >= 9.
 
 ## 2 — WEBSOCKET + HTTP FALLBACK
 - WebSocket: GET wss://muse-relay.lephuong.org/functions/v1/ws, headers
@@ -256,7 +257,17 @@ aspect_ratio "9:16|16:9|1:1|4:5|3:4" cho image/chat hoặc "9:16|16:9" cho
 video; count 1-4; duration_seconds 5-10; resource_type
 "auto|none|image|video|document|archive"; output_format
 "auto|md|txt|csv|docx|xlsx|zip"; reference_file_paths là gw://<uuid>/<name>,
-tối đa 4 cho image/chat hoặc 2 cho video.
+tối đa 4 cho image/chat, tối đa 2 cho video ở chế độ frames (mặc định),
+tối đa 5 cho video ở chế độ ingredients.
+video_mode (chỉ cho action video, 2.0.4): "frames" — ảnh tham chiếu là
+start/end frame: ảnh đầu tiên là start frame, ảnh thứ hai là end frame,
+tối đa 2 ảnh; "ingredients" — ảnh tham chiếu để tạo video: tối đa 5 ảnh,
+worker được dùng bất kỳ tập con nào, không bắt buộc dùng hết, nhưng phải
+bám theo prompt. Không gửi video_mode thì mặc định là "frames".
+Lỗi validate (2.0.4): khi params không hợp lệ, submit failed với
+error_code "invalid_params" (hoặc "recipient_mismatch", "invalid_command")
+và error là lý do cụ thể (vd "reference_file_paths max 2 for video") để
+phía gateway biết phải sửa gì — không còn chỉ trả mỗi hằng số.
 Reference_signed_urls: [{path:"gw://...", signed_url:"https://muse-relay.lephuong.org/functions/v1/files/<id>?exp=...&sig=..."}],
 hết hạn 1 giờ.
 Patch claim: {"patch":null} hoặc {patch:{id, claim_id, version_seq, semver,
