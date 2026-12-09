@@ -236,166 +236,21 @@ from zoneinfo import ZoneInfo
 from relay_lib.config import *  # noqa: F401,F403
 from relay_lib.config import _DOTENV, _env, _env_int, _env_int_list, _env_list, _load_dotenv, _parse_dotenv_file, _read_state_value, _state_file_path, _worker_chat_id, _main_chat_id  # noqa: F401
 
-def message_meta(message):
-    return {"message_id": message.get("id"),
-            "claim_id": message.get("claim_id"),
-            "action": message.get("action"),
-            "claim_expires_at": message.get("claim_expires_at"),
-            "retries": 0,
-            "last_runner": None,
-            "failed_reason": None}
+from relay_lib import config as _cfg  # noqa: F401  (single source of truth for INBOX_DIR)
+from relay_lib.inbox import (  # noqa: F401
+    _ids_in_folder, _write_json_atomic, drain_order, find_message,
+    locate_message, message_meta, move_message, read_meta,
+    save_group_system_prompt, update_meta, write_inbox_atomic,
+    write_sidecar,
+)
 
-def write_sidecar(inbox_dir, message):
-    if not message.get("id"):
-        raise ValueError("claim message has no id, cannot write sidecar")
-    inbox_dir = Path(inbox_dir)
-    inbox_dir.mkdir(parents=True, exist_ok=True)
-    meta = message_meta(message)
-    meta_path = inbox_dir / f"{message['id']}.meta.json"
-    if not meta_path.is_file():
-        tmp = meta_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        os.rename(tmp, meta_path)
-    return meta_path, meta
-
-def _write_json_atomic(path, obj):
-    """Write JSON via tmp file + rename (atomic, same filesystem)."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.tmp")
-    tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    os.rename(tmp, path)
-    return path
-
-def _ids_in_folder(folder):
-    """Message ids in one state folder (oldest first)."""
-    d = INBOX_DIR / folder
-    if not d.is_dir():
-        return []
-    out = []
-    for f in sorted(d.glob("*.json"), key=lambda p: p.stat().st_mtime):
-        if f.name.endswith(".meta.json"):
-            continue
-        out.append(f.name[:-len(".json")])
-    return out
-
-def find_message(mid):
-    """(folder, message_path, meta_path) for a message id, or
-    (None, None, None). Searches all 5 state folders; a message lives in
-    exactly one. Paths are computed from the CURRENT INBOX_DIR global so
-    the self-test's tmp-dir swapping keeps working."""
-    for folder in STATE_FOLDERS:
-        p = INBOX_DIR / folder / f"{mid}.json"
-        if p.is_file():
-            return folder, p, INBOX_DIR / folder / f"{mid}.meta.json"
-    return None, None, None
-
-def read_meta(mid):
-    """Sidecar dict for a message id, or None (missing/unreadable)."""
-    _folder, _p, meta_path = find_message(mid)
-    if meta_path is None or not meta_path.is_file():
-        return None
-    try:
-        return json.loads(meta_path.read_text(encoding="utf-8"))
-    except Exception:
-        return None
-
-def update_meta(mid, **fields):
-    """Update sidecar fields in place (atomic). Returns the updated meta,
-    or None when the message/sidecar does not exist."""
-    _folder, _p, meta_path = find_message(mid)
-    if meta_path is None:
-        return None
-    meta = {}
-    if meta_path.is_file():
-        try:
-            meta = json.loads(meta_path.read_text(encoding="utf-8"))
-        except Exception:
-            meta = {}
-    meta.update(fields)
-    _write_json_atomic(meta_path, meta)
-    return meta
-
-def move_message(mid, dest_folder, **meta_updates):
-    """Move a message + sidecar to another state folder (atomic renames).
-    Returns the destination folder, or None if the message is not found.
-    A missing sidecar is rebuilt from the claim JSON so the message keeps
-    its claim_id/expires wherever it goes."""
-    folder, msg_path, meta_path = find_message(mid)
-    if folder is None:
-        return None
-    if folder == dest_folder:
-        if meta_updates:
-            update_meta(mid, **meta_updates)
-        return dest_folder
-    dest_dir = INBOX_DIR / dest_folder
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    dest_msg = dest_dir / f"{mid}.json"
-    try:
-        os.rename(msg_path, dest_msg)
-    except FileNotFoundError:
-        return None
-    if meta_path.is_file():
-        try:
-            os.rename(meta_path, dest_dir / f"{mid}.meta.json")
-        except FileNotFoundError:
-            pass
-    else:
-        try:
-            body = json.loads(dest_msg.read_text(encoding="utf-8"))
-            write_sidecar(dest_dir, body.get("message") or {})
-        except Exception:
-            pass
-    if meta_updates:
-        update_meta(mid, **meta_updates)
-    return dest_folder
-
-def locate_message(mid):
-    folder, msg_path, meta_path = find_message(mid)
-    if folder is None:
-        return {"message_id": mid, "folder": None,
-                "message_file": None, "meta_file": None}
-    return {"message_id": mid, "folder": folder,
-            "message_file": str(msg_path),
-            "meta_file": str(meta_path) if meta_path.is_file() else None}
-
-def save_group_system_prompt(claim):
-    group = claim.get("group") or {}
-    prompt = group.get("system_prompt")
-    if not prompt:
-        return None
-    msg = claim.get("message") or {}
-    params = msg.get("params") or {}
-    # Persist by thread_id first (spec 11): the worker chat keys group
-    # state on thread_id so a fresh worker never loses it.
-    gid = params.get("thread_id") or group.get("thread_id") or group.get("id") or msg.get("id")
-    if not gid:
-        return None
-    dest = GROUPS_DIR / str(gid) / "system_prompt.md"
-    if dest.is_file():
-        return str(dest)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(prompt, encoding="utf-8")
-    return str(dest)
-
-def write_inbox_atomic(claim):
-    """Write sidecar + inbox JSON atomically into 1_pending/, idempotent
-    per message_id. Returns (inbox_path, wrote_new_bool). Never overwrites
-    an existing file for the same message in ANY of the 5 folders."""
-    message = claim.get("message") or {}
-    msg_id = message.get("id")
-    if not msg_id:
-        raise ValueError("claim has no message id")
-    folder, _p, _m = find_message(msg_id)
-    if folder is not None:
-        return INBOX_DIR / folder / f"{msg_id}.json", False
-    pending = INBOX_DIR / FOLDER_PENDING
-    write_sidecar(pending, message)
-    save_group_system_prompt(claim)
-    tmp = pending / f".{msg_id}.tmp"
-    tmp.write_text(json.dumps(claim, ensure_ascii=False), encoding="utf-8")
-    os.rename(tmp, pending / f"{msg_id}.json")
-    return pending / f"{msg_id}.json", True
+def _set_inbox_dir(path):
+    """Point the inbox at a different dir (self-test / tests tmp dirs).
+    Keeps relay.py's INBOX_DIR global and relay_lib.config.INBOX_DIR in
+    sync: the moved inbox functions read INBOX_DIR from the config
+    module, the functions still in this file read this file's global."""
+    globals()["INBOX_DIR"] = path
+    _cfg.INBOX_DIR = path
 
 def collect_batch(runner_id):
     """Batch collect (v2, spec §6.4): move every file in 1_pending/ to
@@ -2029,31 +1884,6 @@ def handle_new_command(message, dry_run=False):
                "output": {"file_paths": [], "notes": None, "text": text}}
     return payload, None
 
-def drain_order():
-    """1_pending/ drain order: action="command" messages first (stop/new
-    before ordinary work), then the rest, each group oldest first.
-    Returns a list of message ids. /claim_message has no action/command
-    filter (body is only {} or {"wait_seconds": N}), so priority is
-    enforced client-side: commands are answered inline in the claim
-    path, and when one does land in the inbox this order (used by
-    wait-for-work.sh and the claim hook) drains it first."""
-    items = []
-    pending = INBOX_DIR / FOLDER_PENDING
-    if pending.is_dir():
-        for f in sorted(pending.glob("*.json")):
-            if f.name.endswith(".meta.json"):
-                continue
-            mid = f.name[:-len(".json")]
-            is_cmd = False
-            try:
-                body = json.loads(f.read_text(encoding="utf-8"))
-                is_cmd = (body.get("message") or {}).get("action") == "command"
-            except Exception:
-                is_cmd = False
-            items.append((0 if is_cmd else 1, f.stat().st_mtime, mid))
-    items.sort(key=lambda t: (t[0], t[1]))
-    return [mid for _c, _t, mid in items]
-
 def handle_command_message(message):
     """Answer a command message in code. Returns (outcome, body) where
     outcome is 'submitted' or 'needs-worker'."""
@@ -2621,7 +2451,7 @@ def self_test():
         tmp = Path(tempfile.mkdtemp())
         g["RUNNER_SESSION_FILE"] = tmp / "runner-session.txt"
         g["HEARTBEAT_FILE"] = tmp / "worker-alive.txt"
-        g["INBOX_DIR"] = tmp / "inbox"
+        _set_inbox_dir(tmp / "inbox")
         rid = str(uuid.uuid4())
         os.environ["RELAY_RUNNER_ID"] = rid
         h1 = resolve_submit_headers()
@@ -2640,7 +2470,8 @@ def self_test():
         ok4 = bool(expected_chat) and chat == expected_chat
         ok = ok1 and ok2 and ok3 and ok4
         results["submit-headers"] = {"ok": ok, "detail": f"env={ok1} file-fresh={ok2} file-stale-ignored={ok3} chat-from-state={ok4}"}
-        g["RUNNER_SESSION_FILE"], g["HEARTBEAT_FILE"], g["INBOX_DIR"] = old_r, old_h, old_i
+        g["RUNNER_SESSION_FILE"], g["HEARTBEAT_FILE"] = old_r, old_h
+        _set_inbox_dir(old_i)
         shutil.rmtree(tmp, ignore_errors=True)
     except Exception as e:
         results["submit-headers"] = {"ok": False, "detail": str(e)}
@@ -2655,7 +2486,7 @@ def self_test():
         saved = {k: g[k] for k in ("INBOX_DIR", "WORK_DIR", "PROCESSING_HELD_DIR",
                                    "RUNNER_SESSION_FILE", "HEARTBEAT_FILE", "TURN_COUNT_FILE")}
         tmp = Path(tempfile.mkdtemp())
-        g["INBOX_DIR"] = tmp / "inbox"
+        _set_inbox_dir(tmp / "inbox")
         g["WORK_DIR"] = tmp / "work"
         g["PROCESSING_HELD_DIR"] = tmp / "processing" / "held"
         g["RUNNER_SESSION_FILE"] = tmp / "work" / "runner-session.txt"
@@ -2749,7 +2580,7 @@ def self_test():
         real_claim, real_patch = g["do_claim"], g["claim_patch"]
         old_inbox = g["INBOX_DIR"]
         tmp9 = Path(tempfile.mkdtemp())
-        g["INBOX_DIR"] = tmp9 / "inbox"
+        _set_inbox_dir(tmp9 / "inbox")
         calls = {"claim": 0, "patch": 0}
         mid = str(uuid.uuid4())
         cid = str(uuid.uuid4())
@@ -2800,7 +2631,7 @@ def self_test():
                 "detail": f"bell-claim={bell_claim_ok} wrong-recipient={wrong_recipient_ignored} null={null_ok} patch={patch_ok}"}
         finally:
             g["do_claim"], g["claim_patch"] = real_claim, real_patch
-            g["INBOX_DIR"] = old_inbox
+            _set_inbox_dir(old_inbox)
             shutil.rmtree(tmp9, ignore_errors=True)
     except Exception as e:
         results["ws-bell"] = {"ok": False, "detail": str(e)}
@@ -2816,7 +2647,7 @@ def self_test():
         saved = {k: g[k] for k in ("INBOX_DIR", "WORK_DIR", "PROCESSING_HELD_DIR",
                                    "RUNNER_SESSION_FILE", "HEARTBEAT_FILE", "TURN_COUNT_FILE")}
         tmp = Path(tempfile.mkdtemp())
-        g["INBOX_DIR"] = tmp / "inbox"
+        _set_inbox_dir(tmp / "inbox")
         g["WORK_DIR"] = tmp / "work"
         g["PROCESSING_HELD_DIR"] = tmp / "processing" / "held"
         g["RUNNER_SESSION_FILE"] = tmp / "work" / "runner-session.txt"
@@ -2933,7 +2764,7 @@ def self_test():
         saved = {k: g[k] for k in ("INBOX_DIR", "WORK_DIR", "PROCESSING_HELD_DIR",
                                    "RUNNER_SESSION_FILE", "HEARTBEAT_FILE", "TURN_COUNT_FILE")}
         tmp = Path(tempfile.mkdtemp())
-        g["INBOX_DIR"] = tmp / "inbox"
+        _set_inbox_dir(tmp / "inbox")
         g["WORK_DIR"] = tmp / "work"
         g["PROCESSING_HELD_DIR"] = tmp / "processing" / "held"
         g["RUNNER_SESSION_FILE"] = tmp / "work" / "runner-session.txt"
@@ -3019,7 +2850,7 @@ def self_test():
         saved = {k: g[k] for k in ("INBOX_DIR", "WORK_DIR", "PROCESSING_HELD_DIR",
                                    "RUNNER_SESSION_FILE", "HEARTBEAT_FILE", "TURN_COUNT_FILE")}
         tmp = Path(tempfile.mkdtemp())
-        g["INBOX_DIR"] = tmp / "inbox"
+        _set_inbox_dir(tmp / "inbox")
         g["WORK_DIR"] = tmp / "work"
         g["PROCESSING_HELD_DIR"] = tmp / "processing" / "held"
         g["RUNNER_SESSION_FILE"] = tmp / "work" / "runner-session.txt"
@@ -3071,7 +2902,7 @@ def self_test():
         saved = {k: g[k] for k in ("INBOX_DIR", "WORK_DIR", "PROCESSING_HELD_DIR",
                                    "RUNNER_SESSION_FILE", "HEARTBEAT_FILE", "TURN_COUNT_FILE")}
         tmp = Path(tempfile.mkdtemp())
-        g["INBOX_DIR"] = tmp / "inbox"
+        _set_inbox_dir(tmp / "inbox")
         g["WORK_DIR"] = tmp / "work"
         g["PROCESSING_HELD_DIR"] = tmp / "processing" / "held"
         g["RUNNER_SESSION_FILE"] = tmp / "work" / "runner-session.txt"
@@ -3121,7 +2952,7 @@ def self_test():
         saved = {k: g[k] for k in ("INBOX_DIR", "WORK_DIR", "PROCESSING_HELD_DIR",
                                    "RUNNER_SESSION_FILE", "HEARTBEAT_FILE", "TURN_COUNT_FILE")}
         tmp = Path(tempfile.mkdtemp())
-        g["INBOX_DIR"] = tmp / "inbox"
+        _set_inbox_dir(tmp / "inbox")
         g["WORK_DIR"] = tmp / "work"
         g["PROCESSING_HELD_DIR"] = tmp / "processing" / "held"
         g["RUNNER_SESSION_FILE"] = tmp / "work" / "runner-session.txt"
@@ -3202,7 +3033,7 @@ def self_test():
                                    "RUNNER_SESSION_FILE", "HEARTBEAT_FILE", "TURN_COUNT_FILE",
                                    "HOOK_STATE_DIR")}
         tmp = Path(tempfile.mkdtemp())
-        g["INBOX_DIR"] = tmp / "inbox"
+        _set_inbox_dir(tmp / "inbox")
         g["WORK_DIR"] = tmp / "work"
         g["PROCESSING_HELD_DIR"] = tmp / "processing" / "held"
         g["RUNNER_SESSION_FILE"] = tmp / "work" / "runner-session.txt"
@@ -3290,7 +3121,7 @@ def self_test():
                                    "RUNNER_SESSION_FILE", "HEARTBEAT_FILE", "TURN_COUNT_FILE",
                                    "HOOK_STATE_DIR")}
         tmp = Path(tempfile.mkdtemp())
-        g["INBOX_DIR"] = tmp / "inbox"
+        _set_inbox_dir(tmp / "inbox")
         g["WORK_DIR"] = tmp / "work"
         g["PROCESSING_HELD_DIR"] = tmp / "processing" / "held"
         g["RUNNER_SESSION_FILE"] = tmp / "work" / "runner-session.txt"
@@ -3391,7 +3222,7 @@ def self_test():
                                    "RUNNER_SESSION_FILE", "HEARTBEAT_FILE", "TURN_COUNT_FILE",
                                    "HOOK_STATE_DIR")}
         tmp = Path(tempfile.mkdtemp())
-        g["INBOX_DIR"] = tmp / "inbox"
+        _set_inbox_dir(tmp / "inbox")
         g["WORK_DIR"] = tmp / "work"
         g["PROCESSING_HELD_DIR"] = tmp / "processing" / "held"
         g["RUNNER_SESSION_FILE"] = tmp / "work" / "runner-session.txt"
@@ -3490,7 +3321,7 @@ def self_test():
         saved = {k: g[k] for k in ("INBOX_DIR", "WORK_DIR", "PROCESSING_HELD_DIR",
                                    "RUNNER_SESSION_FILE", "HEARTBEAT_FILE", "TURN_COUNT_FILE")}
         tmp = Path(tempfile.mkdtemp())
-        g["INBOX_DIR"] = tmp / "inbox"
+        _set_inbox_dir(tmp / "inbox")
         g["WORK_DIR"] = tmp / "work"
         g["PROCESSING_HELD_DIR"] = tmp / "processing" / "held"
         g["RUNNER_SESSION_FILE"] = tmp / "work" / "runner-session.txt"
@@ -3550,7 +3381,7 @@ def self_test():
                                    "RUNNER_SESSION_FILE", "HEARTBEAT_FILE", "TURN_COUNT_FILE",
                                    "HOOK_STATE_DIR")}
         tmp = Path(tempfile.mkdtemp())
-        g["INBOX_DIR"] = tmp / "inbox"
+        _set_inbox_dir(tmp / "inbox")
         g["WORK_DIR"] = tmp / "work"
         g["PROCESSING_HELD_DIR"] = tmp / "processing" / "held"
         g["RUNNER_SESSION_FILE"] = tmp / "work" / "runner-session.txt"
@@ -3593,7 +3424,7 @@ def self_test():
                                    "RUNNER_SESSION_FILE", "HEARTBEAT_FILE", "TURN_COUNT_FILE",
                                    "HOOK_STATE_DIR")}
         tmp = Path(tempfile.mkdtemp())
-        g["INBOX_DIR"] = tmp / "inbox"
+        _set_inbox_dir(tmp / "inbox")
         g["WORK_DIR"] = tmp / "work"
         g["PROCESSING_HELD_DIR"] = tmp / "processing" / "held"
         g["RUNNER_SESSION_FILE"] = tmp / "work" / "runner-session.txt"
@@ -3643,7 +3474,7 @@ def self_test():
         saved = {k: g[k] for k in ("INBOX_DIR", "WORK_DIR", "PROCESSING_HELD_DIR",
                                    "RUNNER_SESSION_FILE", "HEARTBEAT_FILE", "TURN_COUNT_FILE")}
         tmp = Path(tempfile.mkdtemp())
-        g["INBOX_DIR"] = tmp / "inbox"
+        _set_inbox_dir(tmp / "inbox")
         g["WORK_DIR"] = tmp / "work"
         g["PROCESSING_HELD_DIR"] = tmp / "processing" / "held"
         g["RUNNER_SESSION_FILE"] = tmp / "work" / "runner-session.txt"

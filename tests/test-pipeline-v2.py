@@ -483,7 +483,7 @@ def main():
                                "TURN_COUNT_FILE", "HOOK_STATE_DIR")}
     tmp = Path(tempfile.mkdtemp(prefix="pipeline-v2-test-"))
     try:
-        g["INBOX_DIR"] = tmp / "inbox"
+        R._set_inbox_dir(tmp / "inbox")
         g["WORK_DIR"] = tmp / "work"
         g["PROCESSING_HELD_DIR"] = tmp / "processing" / "held"
         g["RUNNER_SESSION_FILE"] = tmp / "work" / "runner-session.txt"
@@ -511,6 +511,7 @@ def main():
     finally:
         R.call = real_call
         g.update(saved)
+        R._set_inbox_dir(saved["INBOX_DIR"])
         shutil.rmtree(tmp, ignore_errors=True)
     ok = all(r["ok"] for r in PASS)
     print(json.dumps({"ok": ok, "results": PASS}, ensure_ascii=False, indent=2))

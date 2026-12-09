@@ -73,7 +73,7 @@ class Iso:
             "INBOX_DIR", "WORK_DIR", "PROCESSING_HELD_DIR",
             "RUNNER_SESSION_FILE", "HEARTBEAT_FILE", "TURN_COUNT_FILE",
             "HOOK_STATE_DIR")}
-        R.INBOX_DIR = self.tmp / "inbox"
+        R._set_inbox_dir(self.tmp / "inbox")
         R.WORK_DIR = self.tmp / "work"
         R.PROCESSING_HELD_DIR = self.tmp / "processing" / "held"
         R.RUNNER_SESSION_FILE = self.tmp / "work" / "runner-session.txt"
@@ -89,6 +89,7 @@ class Iso:
 
     def __exit__(self, *exc):
         R.__dict__.update(self.saved)
+        R._set_inbox_dir(self.saved["INBOX_DIR"])
         shutil.rmtree(self.tmp, ignore_errors=True)
         return False
 

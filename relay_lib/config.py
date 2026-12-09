@@ -199,7 +199,7 @@ def save_state(state):
     STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 def code_sha256():
-    """Hash of the relay.py shim plus every .py file under relay/, sorted.
+    """Hash of the relay.py shim plus every .py file under relay_lib/, sorted.
 
     Defined here (not in relay.py) so the version command reports the
     whole lib, not just the shim.
