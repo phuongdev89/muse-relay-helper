@@ -1,6 +1,5 @@
 # Relay Gateway — Operator Guide
 
-> Vietnamese version: [GUIDE.vi.md](GUIDE.vi.md) ·
 > Short version: [../README.md](../README.md)
 
 This guide describes the local side of the Muse Relay Gateway as it

@@ -7,45 +7,38 @@ HTTP, runs them through a five-folder pipeline, and submits results
 back. A set of hooks (claim, stuck-chat, watcher, watchdog, supervisor)
 keeps the worker awake, recovers stuck work, and reports health.
 
-> Vietnamese version: [README.vi.md](README.vi.md) ·
-> Full guide: [docs/GUIDE.md](docs/GUIDE.md) · [docs/GUIDE.vi.md](docs/GUIDE.vi.md)
+> Full guide: [docs/GUIDE.md](docs/GUIDE.md)
 
-**Current version: 2.0.4 / patch_seq 8 / version_seq 8.**
+**Version: see the latest release tag** (`git describe --tags --abbrev=0`
+after cloning, or the Releases page on GitHub). This README carries no
+version number on purpose — the tag is the single source of truth.
 Local fixes do **not** bump the version (see *Versioning* below).
 
 ## Reading flow — deploy in this order
 
-Read in this order. Each step maps to a deployment step; do not jump
-to the code before reading the spec.
+Read in this order. The install/upgrade prompts are sent to a new Muse
+directly by the owner, so they are not part of this flow.
 
 1. **README.md** (this file) — overview, layout, and this flow.
-2. **`docs/RELAY_GATEWAY.md`** — canonical spec: connection, bell,
-   claim, upload/download, Ed25519 patch channel, schemas. Understand
-   the protocol first.
-3. **`docs/PIPELINE_V2_SPEC.md`** — v2 design: the five-folder
-   pipeline, runner lifecycle, watcher. Understand how the pipeline
-   works.
-4. **`docs/GUIDE.md`** — operator guide: deployment, hooks, CLI,
-   operations, troubleshooting. Read before deploying.
-5. **`docs/CONNECTOR.md`** — connector reference: Secure Vault token,
-   helper commands. Read when wiring the connector.
-6. **Deploy the helper** (GUIDE §6 + Quickstart below): copy
-   `relay.py` to the live tree and the connector copy, wire the
-   hooks, and set up the 5-minute supervisor cron
-   (`gateway-relay-poll`, "Relay supervisor").
-7. **Deploy the watcher webapp** (separate repo):
+2. **`docs/AGENT_RELAY_GUIDE.md`** — deployment guide: architecture,
+   `.env`/state, the three `relay.py` copies, runner lifecycle,
+   hooks/crons, watcher, verification, incidents, security. Read
+   before deploying.
+3. **`docs/checklist.md`** — post-deploy verification checklist.
+   Report PASS/FAIL with evidence before going live. This file is
+   always the current version's checklist; when the version bumps,
+   the old one moves to `docs/checklist/<old-version>.md`.
+4. **Reference when needed:** `docs/RELAY_GATEWAY.md` (canonical
+   spec), `docs/RELAY_GATEWAY_PROMPT_rev6.md` (worker prompt),
+   `docs/CONNECTOR.md` (connector reference),
+   `docs/PIPELINE_V2_SPEC.md` (pipeline v2 design),
+   `docs/GUIDE.md` (operator guide for day-to-day runs).
+5. **Deploy the watcher webapp** (separate repo):
    https://github.com/phuongdev89/muse-webapp-relay-watcher —
    follow its README, then enable the scheduled task **Relay watcher**
    (cron id `giam-sat-relay-refresh`, every 5 minutes).
-8. **`docs/RELAY_GATEWAY_PROMPT_rev6.md`** — worker prompt: the
-   phased instructions the worker follows. Read before running the
-   worker.
-9. **Verify**: run the tests (§ Tests below) and send one real message
+6. **Verify**: run the tests (§ Tests below) and send one real message
    from the dashboard to confirm the full loop.
-
-Installing by a Muse: `docs/prompts/cai-moi-relay-2.0.4.md` (fresh
-install) or `docs/prompts/nang-cap-2.0.3-len-2.0.4.md` (upgrade from
-2.0.3) — reference-only prompts; build your own implementation.
 
 ## Layout
 
@@ -56,7 +49,7 @@ install) or `docs/prompts/nang-cap-2.0.3-len-2.0.4.md` (upgrade from
 | `work/wait-for-work.sh` | Stay-on waiter: the on-duty worker's 10-minute wait loop |
 | `config/state.json` | Version, patch sequence, recipient, owner public key (no token — see *Security*) |
 | `config/connector.yaml` | Connector manifest |
-| `docs/` | Spec, worker prompt (rev6), connector notes, cron bodies, archive |
+| `docs/` | Spec, worker prompt (rev6), connector notes, deployment guide, checklist, prompts |
 | `tests/` | Pipeline v2 acceptance tests + stay-on heartbeat tests |
 
 Runtime directories (`inbox/`, `work/` state files, `patches/`,
@@ -97,7 +90,7 @@ cp .env.example .env
 # ~/workspace/agent-relay and the connector copy at
 # ~/workspace/custom-connectors/custom.agent-relay/bin/relay.py).
 # Wire the hooks (~/hooks/definitions/agent-relay-*.json) and the
-# 5-minute supervisor cron (docs/legacy-watchdog-cron.md).
+# 5-minute supervisor cron (cron id gateway-relay-poll).
 ```
 
 ## Configuration (.env)
@@ -130,7 +123,7 @@ two steps: this helper, then the watcher space + its scheduled task.
 ## Tests
 
 ```bash
-python3 relay.py self-test                 # built-in suite (24 cases)
+python3 relay.py self-test                 # built-in suite
 python3 tests/test-pipeline-v2.py          # pipeline v2 acceptance (11 tests)
 python3 tests/test-wait-heartbeat-20261205.py  # stay-on heartbeat (11 tests)
 ```
@@ -162,9 +155,12 @@ kinds:
 
 ## Versioning
 
-- **Local fixes never bump the version.** This tree stays at
-  2.0.4 / seq 8 until a signed patch says otherwise.
-- **Seq 9 is reserved** for the next patch
+- **The release tag is the version.** Check the latest tag
+  (`git describe --tags --abbrev=0`) — this README never states a
+  version number.
+- **Local fixes never bump the version.** The tree stays at the
+  tagged version until a signed patch says otherwise.
+- The next patch's sequence number comes from the signed patch
   (Ed25519-signed, verified by `relay_patch.py`).
 
 ## Security

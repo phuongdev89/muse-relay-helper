@@ -1,3 +1,5 @@
+> Quy ước: file này luôn là checklist của bản hiện tại. Khi tăng version thì sửa file này cho bản mới và chuyển bản cũ vào `docs/checklist/<version-cũ>.md` (vd `docs/checklist/2.0.4.md`).
+
 CHECKLIST KIỂM TRA HẬU TRIỂN KHAI — <Muse name>
 
 Thông số đối chiếu:
