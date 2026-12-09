@@ -36,8 +36,32 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parents[1]
 RELAY = HERE / "relay.py"
 WAIT = HERE / "work" / "wait-for-work.sh"
-RUNNER_DIR = HERE / "inbox" / "runner"
-WORK_DIR = HERE / "work"
+
+
+def _live_dir():
+    """Live relay dir (where relay.py actually writes runner/work files).
+
+    Was HERE/inbox + HERE/work, which do not exist in the repo — the
+    runner file and lifecycle log live under RELAY_DIR
+    (~/workspace/agent-relay), so 11b/12a/12e could never pass.
+    """
+    env_dir = os.environ.get("RELAY_DIR")
+    if env_dir:
+        return Path(os.path.expandvars(os.path.expanduser(env_dir)))
+    dot = Path.home() / "workspace" / "agent-relay" / ".env"
+    try:
+        for line in dot.read_text(encoding="utf-8").splitlines():
+            if line.strip().startswith("RELAY_DIR="):
+                return Path(os.path.expandvars(os.path.expanduser(
+                    line.strip().split("=", 1)[1].strip().strip('"').strip("'"))))
+    except Exception:
+        pass
+    return Path.home() / "workspace" / "agent-relay"
+
+
+LIVE_DIR = _live_dir()
+RUNNER_DIR = LIVE_DIR / "inbox" / "runner"
+WORK_DIR = LIVE_DIR / "work"
 LIFECYCLE_LOG = WORK_DIR / "runner-lifecycle.log"
 
 FAKE_GW = '''

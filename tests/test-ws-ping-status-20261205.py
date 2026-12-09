@@ -88,7 +88,8 @@ class Iso:
         return self.tmp
 
     def __exit__(self, *exc):
-        R.__dict__.update(self.saved)
+        for _k, _v in self.saved.items():
+            setattr(R, _k, _v)
         R._set_inbox_dir(self.saved["INBOX_DIR"])
         shutil.rmtree(self.tmp, ignore_errors=True)
         return False
