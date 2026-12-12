@@ -380,6 +380,14 @@ IDLE_PHANTOM_NONCURRENT_SECS = _env_int("RELAY_IDLE_PHANTOM_NONCURRENT_SECS", 12
 IDLE_PHANTOM_CURRENT_NO_PROGRESS_SECS = _env_int("RELAY_IDLE_PHANTOM_CURRENT_NO_PROGRESS_SECS", 300)
 IDLE_PHANTOM_WORKER_ALIVE_STALE_SECS = _env_int("RELAY_IDLE_PHANTOM_WORKER_ALIVE_STALE_SECS", 60)
 BUSY_PHANTOM_NO_PROGRESS_SECS = _env_int("RELAY_BUSY_PHANTOM_NO_PROGRESS_SECS", 900)
+# Local fix 2026-12-11 (cat-video incident): a hook worker can end its
+# turn while a background upload is still running and its runner
+# heartbeat goes stale after 15s. Recovery must not yank a message
+# whose production stage was touched recently (generating / ready /
+# uploading): that burns retries, wakes duplicate workers, and can
+# push a healthy job into 0_exception. Grace covers generation plus
+# the 120s upload timeout; a truly dead job is recovered after it.
+PRODUCTION_GRACE_SECS = _env_int("RELAY_PRODUCTION_GRACE_SECS", 240)
 PRODUCTION_STAGES = ("claimed", "generating", "resource_ready",
                      "uploading", "submitted", "failed")
 RESOURCE_ACTIONS = ("image", "video", "audio", "voice")
@@ -685,7 +693,7 @@ def production_reuse_decision(mid):
     regenerate."""
     meta = read_meta(mid) or {}
     prod = meta.get("production") or {}
-    if prod.get("stage") != "resource_ready":
+    if prod.get("stage") not in ("resource_ready", "uploading"):
         return {"reuse": False, "reason": f"stage={prod.get('stage')}",
                 "output_path": prod.get("output_path")}
     path = prod.get("output_path")
@@ -694,7 +702,8 @@ def production_reuse_decision(mid):
     try:
         if Path(path).is_file():
             return {"reuse": True, "reason": "resource-ready-file-exists",
-                    "output_path": path, "size_bytes": prod.get("size_bytes")}
+                    "output_path": path, "size_bytes": prod.get("size_bytes"),
+                    "gw_path": prod.get("gw_path")}
     except Exception:
         pass
     return {"reuse": False, "reason": "output-file-missing", "output_path": path}
@@ -797,6 +806,22 @@ def create_runner(uuid, worker_chat_id=None):
            "processing": [], "submitted_count": 0}
     with _runner_lock():
         _write_json_atomic(_runner_file(uuid), rec)
+    # Local fix 2026-12-11: spawn the heartbeat loop here instead of
+    # relying on the worker agent remembering to start it. Hook workers
+    # repeatedly created runners without a loop, so the runner looked
+    # dead 15s later mid-generation/upload and recovery duplicated the
+    # job. The loop exits by itself when the runner is done/deleted.
+    # RELAY_NO_AUTO_HEARTBEAT=1 disables (self-test / manual control).
+    if _env("RELAY_NO_AUTO_HEARTBEAT") != "1":
+        try:
+            proc = subprocess.Popen(
+                [sys.executable, str(Path(__file__).resolve()),
+                 "heartbeat", "--runner-id", uuid],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, start_new_session=True)
+            rec = _update_runner(uuid, heartbeat_pid=proc.pid) or rec
+        except Exception:
+            pass
     WORK_DIR.mkdir(parents=True, exist_ok=True)
     TURN_COUNT_FILE.write_text("0\n", encoding="utf-8")
     RUNNER_SESSION_FILE.write_text(uuid + "\n", encoding="utf-8")
@@ -1148,6 +1173,13 @@ def note_submit_done(runner_id, message_id, status="done"):
         if rec is None:
             return False
         rec["processing"] = [m for m in (rec.get("processing") or []) if m != message_id]
+        if not rec["processing"] and rec.get("state") == "processing":
+            # Local fix 2026-12-11: a runner that submitted its last
+            # message is idle, not processing. Leaving it processing
+            # with empty processing[] made supervisor report it stuck
+            # forever once its heartbeat stopped (no phantom predicate
+            # matches that shape).
+            rec["state"] = "idle"
         rec["submitted_count"] = int(rec.get("submitted_count") or 0) + 1
         rec["last_heartbeat"] = datetime.now(timezone.utc).isoformat()
         rec["last_progress_at"] = datetime.now(timezone.utc).isoformat()
@@ -1249,6 +1281,14 @@ def recover_message(mid, dry_run=False):
         # through, so no watcher/supervisor pass can move it.
         return {"message_id": mid, "recovered": False,
                 "reason": "pinned-no-recovery", "runner": runner}
+    prod = meta.get("production") or {}
+    if prod.get("stage") in ("generating", "resource_ready", "uploading"):
+        prod_age = _production_update_age_s(mid)
+        if prod_age is not None and prod_age < PRODUCTION_GRACE_SECS:
+            return {"message_id": mid, "recovered": False,
+                    "reason": "production-active", "runner": runner,
+                    "stage": prod.get("stage"),
+                    "production_age_s": round(prod_age, 1)}
     if not runner:
         if dry_run:
             return {"message_id": mid, "recovered": False, "reason": "no-runner",
@@ -1351,6 +1391,45 @@ def retire_busy_phantoms(dry_run=False):
             continue
         _retire_phantom_runner(uuid)
         retired.append({"runner": uuid, "retired": True, "reason": "busy-phantom"})
+    return retired
+
+def retire_orphan_runners(dry_run=False):
+    """Retire runners left in booting/processing with empty
+    processing[], holding no 2_processing message, heartbeat and last
+    progress both stale past WEDGED_NO_PROGRESS_SECS (local fix
+    2026-12-11). No phantom predicate matches that shape, so supervisor
+    reported them stuck until the 24h prune. Setting state done is
+    safe: nothing is in flight for them."""
+    retired = []
+    d = _runner_dir()
+    if not d.is_dir():
+        return retired
+    held_by = {(read_meta(mid) or {}).get("last_runner")
+               for mid in _ids_in_folder(FOLDER_PROCESSING)}
+    for f in sorted(d.glob("*.json")):
+        try:
+            rec = json.loads(f.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        uuid = rec.get("uuid")
+        if not uuid or uuid in held_by:
+            continue
+        if rec.get("state") not in ("booting", "processing"):
+            continue
+        if rec.get("processing"):
+            continue
+        age = _heartbeat_age_s(rec)
+        progress = _runner_last_progress_s(rec)
+        if age is None or age <= WEDGED_NO_PROGRESS_SECS:
+            continue
+        if progress is not None and progress <= WEDGED_NO_PROGRESS_SECS:
+            continue
+        if dry_run:
+            retired.append({"runner": uuid, "retired": False,
+                            "reason": "orphan", "would_retire": True})
+            continue
+        _retire_phantom_runner(uuid)
+        retired.append({"runner": uuid, "retired": True, "reason": "orphan"})
     return retired
 
 def report_progress(runner_id, stage, message_id=None, claim_id=None,
@@ -1536,7 +1615,8 @@ def watcher_tick():
     first so a phantom runner's messages are back in 1_pending/ before
     the runner itself is retired (pinned messages are never moved)."""
     out = {"recovered": [], "skipped": [], "retired_idle_phantoms": [],
-           "retired_busy_phantoms": [], "reported": [], "sleeping": False}
+           "retired_busy_phantoms": [], "retired_orphans": [],
+           "reported": [], "sleeping": False}
     try:
         scan = recover_scan()
         out["recovered"] = scan["recovered"]
@@ -1551,6 +1631,10 @@ def watcher_tick():
         out["retired_busy_phantoms"] = retire_busy_phantoms()
     except Exception as e:
         out["retire_busy_error"] = str(e)
+    try:
+        out["retired_orphans"] = retire_orphan_runners()
+    except Exception as e:
+        out["retire_orphan_error"] = str(e)
     state_path = HOOK_STATE_DIR / "watcher-last-report.json"
     last = {}
     try:
@@ -2313,12 +2397,47 @@ def do_claim(wait_seconds=0, save=False):
 
 def upload_file(path, message_id, claim_id, filename=None, mime_type=None,
                 thread_id=None):
+    """Upload one file bound to a claimed job, serialized per message.
+
+    Local fix 2026-12-11: duplicate workers spawned duplicate uploads
+    of the same file and none of them recorded the gw_path, so every
+    recovery regenerated/re-uploaded. Now an exclusive per-message
+    file lock serializes uploads, a completed upload's gw_path +
+    sha256 + claim_id are persisted in the production sidecar, and a
+    repeat call for the same file+claim returns the cached gw_path
+    without touching the network."""
+    lock_dir = PROCESSING_HELD_DIR.parent / "upload-locks"
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    with open(lock_dir / f"{message_id}.lock", "a+") as lock_f:
+        fcntl.flock(lock_f, fcntl.LOCK_EX)
+        try:
+            return _upload_file_locked(path, message_id, claim_id,
+                                       filename=filename,
+                                       mime_type=mime_type,
+                                       thread_id=thread_id)
+        finally:
+            fcntl.flock(lock_f, fcntl.LOCK_UN)
+
+def _upload_file_locked(path, message_id, claim_id, filename=None,
+                        mime_type=None, thread_id=None):
     """Upload one file (octet-stream) bound to a claimed job. Returns
     (ok, status, body). The server dedupes identical
     (message_id, claim_id, filename, sha256) retries with 200."""
     data = Path(path).read_bytes()
     sha = hashlib.sha256(data).hexdigest()
     name = filename or Path(path).name
+    meta = read_meta(message_id) or {}
+    prod = dict(meta.get("production") or {})
+    if (prod.get("gw_path") and prod.get("upload_sha256") == sha
+            and prod.get("upload_claim_id") == claim_id):
+        return True, 200, {"ok": True, "gw_path": prod["gw_path"],
+                           "file_path": prod["gw_path"],
+                           "deduplicated": True, "cached": True}
+    # Refresh the production touch so recovery grace covers this upload.
+    try:
+        production_update(message_id, "uploading", output_path=str(path))
+    except Exception:
+        pass
     url = BASE + "/upload"
     req = urllib.request.Request(url, data=data, method="POST")
     req.add_header("Content-Type", "application/octet-stream")
@@ -2338,6 +2457,20 @@ def upload_file(path, message_id, claim_id, filename=None, mime_type=None,
     try:
         with urllib.request.build_opener(NoRedirect()).open(req, timeout=120) as resp:
             body = read_json_response(resp)
+            gw_path = (body.get("gw_path") or body.get("file_path")
+                       or body.get("path")) if isinstance(body, dict) else None
+            if gw_path:
+                try:
+                    meta = read_meta(message_id) or {}
+                    prod = dict(meta.get("production") or {})
+                    prod.update({"gw_path": gw_path,
+                                 "upload_sha256": sha,
+                                 "upload_claim_id": claim_id,
+                                 "upload_filename": name,
+                                 "updated_at": datetime.now(timezone.utc).isoformat()})
+                    update_meta(message_id, production=prod)
+                except Exception:
+                    pass
             return True, resp.status, body
     except urllib.error.HTTPError as e:
         try:
