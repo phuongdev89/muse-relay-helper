@@ -156,6 +156,14 @@ IDLE_PHANTOM_NONCURRENT_SECS = _env_int("RELAY_IDLE_PHANTOM_NONCURRENT_SECS", 12
 IDLE_PHANTOM_CURRENT_NO_PROGRESS_SECS = _env_int("RELAY_IDLE_PHANTOM_CURRENT_NO_PROGRESS_SECS", 300)
 IDLE_PHANTOM_WORKER_ALIVE_STALE_SECS = _env_int("RELAY_IDLE_PHANTOM_WORKER_ALIVE_STALE_SECS", 60)
 BUSY_PHANTOM_NO_PROGRESS_SECS = _env_int("RELAY_BUSY_PHANTOM_NO_PROGRESS_SECS", 900)
+# Local fix 2026-12-11 (cat-video incident): a hook worker can end its
+# turn while a background upload is still running and its runner
+# heartbeat goes stale after 15s. Recovery must not yank a message
+# whose production stage was touched recently (generating / ready /
+# uploading): that burns retries, wakes duplicate workers, and can
+# push a healthy job into 0_exception. Grace covers generation plus
+# the 120s upload timeout; a truly dead job is recovered after it.
+PRODUCTION_GRACE_SECS = _env_int("RELAY_PRODUCTION_GRACE_SECS", 240)
 PRODUCTION_STAGES = ("claimed", "generating", "resource_ready",
                      "uploading", "submitted", "failed")
 RESOURCE_ACTIONS = ("image", "video", "audio", "voice")

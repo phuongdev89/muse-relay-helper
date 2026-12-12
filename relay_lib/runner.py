@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 from relay_lib.config import *  # noqa: F401,F403
 from relay_lib.config import _DOTENV, _env, _env_int, _env_int_list, _env_list, _load_dotenv, _parse_dotenv_file, _read_state_value, _state_file_path, _worker_chat_id, _main_chat_id  # noqa: F401
 from relay_lib import config as _cfg  # noqa: F401
-__all__ = ['_set_inbox_dir', 'collect_batch', '_init_production_record', 'production_update', 'production_reuse_decision', 'hold_files', 'cleanup_after_submit', 'save_held_payload', '_runner_dir', '_runner_file', '_runner_lock', 'read_runner', '_update_runner', 'create_runner', 'set_runner_state', 'touch_runner_heartbeat', 'delete_runner', '_heartbeat_age_s', '_is_wedged_rec', 'is_runner_wedged', '_runner_last_progress_s', '_worker_alive_age_s', '_current_runner_uuid', '_wait_for_work_running', '_is_idle_phantom_rec', 'is_runner_idle_phantom', '_production_update_age_s', '_is_busy_phantom_rec', 'is_runner_busy_phantom', '_is_alive_rec', 'is_runner_alive', 'live_runners', 'list_runners', 'note_submit_done', 'heartbeat_loop', '_retire_phantom_runner', '_retire_wedged_runner', '_retire_busy_phantom_runner', 'recover_message', 'recover_scan', 'retire_idle_phantoms', 'retire_busy_phantoms', 'report_progress', 'prune_retention', '_read_wake_stamp', 'wake_decision', 'stuck_scan', 'watcher_tick']
+__all__ = ['_set_inbox_dir', 'collect_batch', '_init_production_record', 'production_update', 'production_reuse_decision', 'hold_files', 'cleanup_after_submit', 'save_held_payload', '_runner_dir', '_runner_file', '_runner_lock', 'read_runner', '_update_runner', 'create_runner', 'set_runner_state', 'touch_runner_heartbeat', 'delete_runner', '_heartbeat_age_s', '_is_wedged_rec', 'is_runner_wedged', '_runner_last_progress_s', '_worker_alive_age_s', '_current_runner_uuid', '_wait_for_work_running', '_is_idle_phantom_rec', 'is_runner_idle_phantom', '_production_update_age_s', '_is_busy_phantom_rec', 'is_runner_busy_phantom', '_is_alive_rec', 'is_runner_alive', 'live_runners', 'list_runners', 'note_submit_done', 'heartbeat_loop', '_retire_phantom_runner', '_retire_wedged_runner', '_retire_busy_phantom_runner', 'recover_message', 'recover_scan', 'retire_idle_phantoms', 'retire_busy_phantoms', 'retire_orphan_runners', 'report_progress', 'prune_retention', '_read_wake_stamp', 'wake_decision', 'stuck_scan', 'watcher_tick']
 
 def _set_inbox_dir(path):
     """Point the inbox at a different dir (self-test / tests tmp dirs).
@@ -122,7 +122,7 @@ def production_reuse_decision(mid):
     from relay_lib.inbox import read_meta
     meta = read_meta(mid) or {}
     prod = meta.get("production") or {}
-    if prod.get("stage") != "resource_ready":
+    if prod.get("stage") not in ("resource_ready", "uploading"):
         return {"reuse": False, "reason": f"stage={prod.get('stage')}",
                 "output_path": prod.get("output_path")}
     path = prod.get("output_path")
@@ -131,7 +131,8 @@ def production_reuse_decision(mid):
     try:
         if Path(path).is_file():
             return {"reuse": True, "reason": "resource-ready-file-exists",
-                    "output_path": path, "size_bytes": prod.get("size_bytes")}
+                    "output_path": path, "size_bytes": prod.get("size_bytes"),
+                    "gw_path": prod.get("gw_path")}
     except Exception:
         pass
     return {"reuse": False, "reason": "output-file-missing", "output_path": path}
@@ -251,6 +252,23 @@ def create_runner(uuid, worker_chat_id=None):
            "processing": [], "submitted_count": 0}
     with _runner_lock():
         _write_json_atomic(_runner_file(uuid), rec)
+    # Local fix 2026-12-11: spawn the heartbeat loop here instead of
+    # relying on the worker agent remembering to start it. Hook workers
+    # repeatedly created runners without a loop, so the runner looked
+    # dead 15s later mid-generation/upload and recovery duplicated the
+    # job. The loop exits by itself when the runner is done/deleted.
+    # RELAY_NO_AUTO_HEARTBEAT=1 disables (self-test / manual control).
+    if _env("RELAY_NO_AUTO_HEARTBEAT") != "1":
+        try:
+            proc = subprocess.Popen(
+                [sys.executable,
+                 str(Path(__file__).resolve().parent.parent / "relay.py"),
+                 "heartbeat", "--runner-id", uuid],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, start_new_session=True)
+            rec = _update_runner(uuid, heartbeat_pid=proc.pid) or rec
+        except Exception:
+            pass
     WORK_DIR.mkdir(parents=True, exist_ok=True)
     TURN_COUNT_FILE.write_text("0\n", encoding="utf-8")
     RUNNER_SESSION_FILE.write_text(uuid + "\n", encoding="utf-8")
@@ -627,6 +645,13 @@ def note_submit_done(runner_id, message_id, status="done"):
         if rec is None:
             return False
         rec["processing"] = [m for m in (rec.get("processing") or []) if m != message_id]
+        if not rec["processing"] and rec.get("state") == "processing":
+            # Local fix 2026-12-11: a runner that submitted its last
+            # message is idle, not processing. Leaving it processing
+            # with empty processing[] made supervisor report it stuck
+            # forever once its heartbeat stopped (no phantom predicate
+            # matches that shape).
+            rec["state"] = "idle"
         rec["submitted_count"] = int(rec.get("submitted_count") or 0) + 1
         rec["last_heartbeat"] = datetime.now(timezone.utc).isoformat()
         rec["last_progress_at"] = datetime.now(timezone.utc).isoformat()
@@ -719,6 +744,7 @@ def recover_message(mid, dry_run=False):
     FOLDER_PROCESSING = _cfg.FOLDER_PROCESSING  # refresh from config at call time
     MAX_RETRIES = _cfg.MAX_RETRIES  # refresh from config at call time
     PINNED_NO_RECOVERY_MESSAGES = _cfg.PINNED_NO_RECOVERY_MESSAGES  # refresh from config at call time
+    PRODUCTION_GRACE_SECS = _cfg.PRODUCTION_GRACE_SECS  # refresh from config at call time
     from relay_lib.inbox import find_message
     from relay_lib.inbox import move_message
     from relay_lib.inbox import read_meta
@@ -737,6 +763,14 @@ def recover_message(mid, dry_run=False):
         # through, so no watcher/supervisor pass can move it.
         return {"message_id": mid, "recovered": False,
                 "reason": "pinned-no-recovery", "runner": runner}
+    prod = meta.get("production") or {}
+    if prod.get("stage") in ("generating", "resource_ready", "uploading"):
+        prod_age = _production_update_age_s(mid)
+        if prod_age is not None and prod_age < PRODUCTION_GRACE_SECS:
+            return {"message_id": mid, "recovered": False,
+                    "reason": "production-active", "runner": runner,
+                    "stage": prod.get("stage"),
+                    "production_age_s": round(prod_age, 1)}
     if not runner:
         if dry_run:
             return {"message_id": mid, "recovered": False, "reason": "no-runner",
@@ -841,6 +875,49 @@ def retire_busy_phantoms(dry_run=False):
             continue
         _retire_phantom_runner(uuid)
         retired.append({"runner": uuid, "retired": True, "reason": "busy-phantom"})
+    return retired
+
+def retire_orphan_runners(dry_run=False):
+    """Retire runners left in booting/processing with empty
+    processing[], holding no 2_processing message, heartbeat and last
+    progress both stale past WEDGED_NO_PROGRESS_SECS (local fix
+    2026-12-11). No phantom predicate matches that shape, so supervisor
+    reported them stuck until the 24h prune. Setting state done is
+    safe: nothing is in flight for them."""
+    FOLDER_PROCESSING = _cfg.FOLDER_PROCESSING  # refresh from config at call time
+    WEDGED_NO_PROGRESS_SECS = _cfg.WEDGED_NO_PROGRESS_SECS  # refresh from config at call time
+    from relay_lib.inbox import _ids_in_folder
+    from relay_lib.inbox import read_meta
+    retired = []
+    d = _runner_dir()
+    if not d.is_dir():
+        return retired
+    held_by = {(read_meta(mid) or {}).get("last_runner")
+               for mid in _ids_in_folder(FOLDER_PROCESSING)}
+    for f in sorted(d.glob("*.json")):
+        try:
+            rec = json.loads(f.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        uuid = rec.get("uuid")
+        if not uuid or uuid in held_by:
+            continue
+        if rec.get("state") not in ("booting", "processing"):
+            continue
+        if rec.get("processing"):
+            continue
+        age = _heartbeat_age_s(rec)
+        progress = _runner_last_progress_s(rec)
+        if age is None or age <= WEDGED_NO_PROGRESS_SECS:
+            continue
+        if progress is not None and progress <= WEDGED_NO_PROGRESS_SECS:
+            continue
+        if dry_run:
+            retired.append({"runner": uuid, "retired": False,
+                            "reason": "orphan", "would_retire": True})
+            continue
+        _retire_phantom_runner(uuid)
+        retired.append({"runner": uuid, "retired": True, "reason": "orphan"})
     return retired
 
 def report_progress(runner_id, stage, message_id=None, claim_id=None,
@@ -1054,7 +1131,8 @@ def watcher_tick():
     from relay_lib.inbox import _write_json_atomic
     from relay_lib.inbox import read_meta
     out = {"recovered": [], "skipped": [], "retired_idle_phantoms": [],
-           "retired_busy_phantoms": [], "reported": [], "sleeping": False}
+           "retired_busy_phantoms": [], "retired_orphans": [],
+           "reported": [], "sleeping": False}
     try:
         scan = recover_scan()
         out["recovered"] = scan["recovered"]
@@ -1069,6 +1147,10 @@ def watcher_tick():
         out["retired_busy_phantoms"] = retire_busy_phantoms()
     except Exception as e:
         out["retire_busy_error"] = str(e)
+    try:
+        out["retired_orphans"] = retire_orphan_runners()
+    except Exception as e:
+        out["retire_orphan_error"] = str(e)
     state_path = HOOK_STATE_DIR / "watcher-last-report.json"
     last = {}
     try:

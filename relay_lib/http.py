@@ -195,6 +195,30 @@ def do_claim(wait_seconds=0, save=False):
 
 def upload_file(path, message_id, claim_id, filename=None, mime_type=None,
                 thread_id=None):
+    """Upload one file bound to a claimed job, serialized per message.
+
+    Local fix 2026-12-11: duplicate workers spawned duplicate uploads
+    of the same file and none of them recorded the gw_path, so every
+    recovery regenerated/re-uploaded. Now an exclusive per-message
+    file lock serializes uploads, a completed upload's gw_path +
+    sha256 + claim_id are persisted in the production sidecar, and a
+    repeat call for the same file+claim returns the cached gw_path
+    without touching the network."""
+    PROCESSING_HELD_DIR = _cfg.PROCESSING_HELD_DIR  # refresh from config at call time
+    lock_dir = PROCESSING_HELD_DIR.parent / "upload-locks"
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    with open(lock_dir / f"{message_id}.lock", "a+") as lock_f:
+        fcntl.flock(lock_f, fcntl.LOCK_EX)
+        try:
+            return _upload_file_locked(path, message_id, claim_id,
+                                       filename=filename,
+                                       mime_type=mime_type,
+                                       thread_id=thread_id)
+        finally:
+            fcntl.flock(lock_f, fcntl.LOCK_UN)
+
+def _upload_file_locked(path, message_id, claim_id, filename=None,
+                        mime_type=None, thread_id=None):
     """Upload one file (octet-stream) bound to a claimed job. Returns
     (ok, status, body). The server dedupes identical
     (message_id, claim_id, filename, sha256) retries with 200."""
@@ -202,9 +226,24 @@ def upload_file(path, message_id, claim_id, filename=None, mime_type=None,
     BASE = _cfg.BASE  # refresh from config at call time
     CONNECTOR = _cfg.CONNECTOR  # refresh from config at call time
     USER_AGENT = _cfg.USER_AGENT  # refresh from config at call time
+    from relay_lib.inbox import read_meta
+    from relay_lib.inbox import update_meta
+    from relay_lib.runner import production_update
     data = Path(path).read_bytes()
     sha = hashlib.sha256(data).hexdigest()
     name = filename or Path(path).name
+    meta = read_meta(message_id) or {}
+    prod = dict(meta.get("production") or {})
+    if (prod.get("gw_path") and prod.get("upload_sha256") == sha
+            and prod.get("upload_claim_id") == claim_id):
+        return True, 200, {"ok": True, "gw_path": prod["gw_path"],
+                           "file_path": prod["gw_path"],
+                           "deduplicated": True, "cached": True}
+    # Refresh the production touch so recovery grace covers this upload.
+    try:
+        production_update(message_id, "uploading", output_path=str(path))
+    except Exception:
+        pass
     url = BASE + "/upload"
     req = urllib.request.Request(url, data=data, method="POST")
     req.add_header("Content-Type", "application/octet-stream")
@@ -224,6 +263,20 @@ def upload_file(path, message_id, claim_id, filename=None, mime_type=None,
     try:
         with urllib.request.build_opener(NoRedirect()).open(req, timeout=120) as resp:
             body = read_json_response(resp)
+            gw_path = (body.get("gw_path") or body.get("file_path")
+                       or body.get("path")) if isinstance(body, dict) else None
+            if gw_path:
+                try:
+                    meta = read_meta(message_id) or {}
+                    prod = dict(meta.get("production") or {})
+                    prod.update({"gw_path": gw_path,
+                                 "upload_sha256": sha,
+                                 "upload_claim_id": claim_id,
+                                 "upload_filename": name,
+                                 "updated_at": datetime.now(timezone.utc).isoformat()})
+                    update_meta(message_id, production=prod)
+                except Exception:
+                    pass
             return True, resp.status, body
     except urllib.error.HTTPError as e:
         try:
