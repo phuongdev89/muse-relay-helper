@@ -3,6 +3,11 @@
 Change history for the relay helper (`relay.py` + docs + `config/state.json` in this repo). The current version is read from `config/state.json` (`semver` / `patch_seq`); the live build runs from `~/workspace/agent-relay/` and the connector copy lives at `~/workspace/custom-connectors/custom.agent-relay/`.
 Full docs for each release: `docs/reference/RELAY_GATEWAY.md` (canonical) and `docs/reference/CONNECTOR.md`.
 
+## [2.0.5] — 2026-12-17 (patch_seq 9)
+
+- Autonomous-flow fix (commit `fbd6434`, 2026-12-11), released as 2.0.5 by the owner's order: heartbeat loop spawned by `create_runner`, 240s production grace in recover, upload lock + `gw_path` sidecar cache, reuse of the uploading stage, `note_submit_done` returns to idle, orphan runners retired; guide updated: video generation IS available, never end a turn with a background upload.
+- Seq 9 is used for this release; the next signed patch from Gemini must have `version_seq >= 10`.
+
 ## [2.0.4] — 2026-12-09 (patch_seq 8)
 
 - Added `video_mode` for the `video` action (`validate_params`):

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Agent Relay Gateway helper, version 2.0.4 (patch_seq 8).
+"""Agent Relay Gateway helper, version 2.0.5 (patch_seq 9).
 
 All deployment values (host, recipient, chat ids, owner public key,
 paths, thresholds) come from `.env` (see `.env.example`) — never from

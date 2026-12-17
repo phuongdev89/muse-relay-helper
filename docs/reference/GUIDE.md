@@ -3,7 +3,7 @@
 > Short version: [../../README.md](../../README.md)
 
 This guide describes the local side of the Muse Relay Gateway as it
-ships in version **2.0.4 / patch_seq 8 / version_seq 8**. The gateway
+ships in version **2.0.5 / patch_seq 9 / version_seq 9**. The gateway
 itself (`muse-relay.lephuong.org`) is run by Gemini ("Gehihi"); this
 repo is the owner-side code: claiming, running, submitting, watching.
 
@@ -231,7 +231,7 @@ when their messages have left `2_processing/`). It never touches
 ## 8. Versioning policy
 
 - **Local fixes never bump the version.** This tree stays at
-  2.0.4 / patch_seq 8 / version_seq 8 until a signed patch says
+  2.0.5 / patch_seq 9 / version_seq 9 until a signed patch says
   otherwise — other Muse instances have not upgraded yet.
 - **Seq 9 is reserved** for the next Gemini-signed patch. Signed
   patches arrive as Ed25519 envelopes, are verified by
