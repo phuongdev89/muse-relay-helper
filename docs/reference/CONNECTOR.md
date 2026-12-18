@@ -1,10 +1,10 @@
-# Agent Relay Gateway — CONNECTOR.md (2.0.5 / patch_seq 9)
+# Agent Relay Gateway — CONNECTOR.md (2.1.0 / patch_seq 10)
 
 The Relay Gateway connects the owner's app/dashboard with Muse: the owner sends requests, Muse picks up work over WebSocket (primary) or HTTP long-poll (fallback), processes it, uploads output resources directly to the Gateway when there are any, and returns results via submit_result. The code may be referenced to build your own relay, but prefer taking it for immediate use. Do not rename fields or endpoints. Never ask the owner to send a server secret, signing key, RELAY_SIGNING_SECRET, or RELAY_TOKEN in chat.
 
 - Connection (host, recipient, RELAY_TOKEN via Secure Vault, PATCH_PUBLIC_KEY): see RELAY_GATEWAY.md §1. The helper only reads the token through the registered connector. Every request carrying credentials disables redirects; only call muse-relay.lephuong.org.
 
-- Version 2.0.5 (2026-12-09): adds `video_mode` for the video action ("frames" — max 2 start/end images, "ingredients" — max 5 reference images) and failed submits on validation errors keep the specific reason in `error`, the constant in `error_code` — details: RELAY_GATEWAY.md §5. Seq 8 was used for this version (direct order from the owner); the next signed patch from Gemini must have version_seq >= 10.
+- Version 2.1.0 (2026-12-09): adds `video_mode` for the video action ("frames" — max 2 start/end images, "ingredients" — max 5 reference images) and failed submits on validation errors keep the specific reason in `error`, the constant in `error_code` — details: RELAY_GATEWAY.md §5. Seq 8 was used for this version (direct order from the owner); the next signed patch from Gemini must have version_seq >= 11.
 
 ## Helper
 

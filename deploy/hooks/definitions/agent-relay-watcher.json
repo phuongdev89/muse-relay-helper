@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "id": "agent-relay-watcher",
+  "enabled": true,
+  "script_path": "~/hooks/scripts/agent-relay-watcher.sh",
+  "prompt": "Agent Relay watcher tick — silent monitoring only. This hook never wakes anyone: the script only recovers stuck 2_processing/ messages (dead runner -> 1_pending/, retries>3 or no runner -> 0_exception/) and posts runner status to the gateway report_progress endpoint. If you are woken by it, something is wrong with the hook setup — check ~/hooks/logs/agent-relay-watcher.jsonl and report it in the main chat, then stop.",
+  "poll_interval_secs": 10,
+  "script_timeout_secs": 60,
+  "delivery": {
+    "surface": "main"
+  },
+  "presentation_locale": "vi-VN",
+  "created_at_ms": 1796404303896,
+  "updated_at_ms": 1796693764261
+}

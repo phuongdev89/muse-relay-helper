@@ -483,13 +483,15 @@ def main():
                                "TURN_COUNT_FILE", "HOOK_STATE_DIR")}
     tmp = Path(tempfile.mkdtemp(prefix="pipeline-v2-test-"))
     try:
-        g["INBOX_DIR"] = tmp / "inbox"
-        g["WORK_DIR"] = tmp / "work"
-        g["PROCESSING_HELD_DIR"] = tmp / "processing" / "held"
-        g["RUNNER_SESSION_FILE"] = tmp / "work" / "runner-session.txt"
-        g["HEARTBEAT_FILE"] = tmp / "work" / "worker-alive.txt"
-        g["TURN_COUNT_FILE"] = tmp / "work" / "turn-count.txt"
-        g["HOOK_STATE_DIR"] = tmp / "hook-state"
+        R._set_inbox_dir(tmp / "inbox")
+        # Attribute assignment (not g[...] = ...) so relay's module
+        # __setattr__ syncs the swap to relay_lib.config + lib modules.
+        R.WORK_DIR = tmp / "work"
+        R.PROCESSING_HELD_DIR = tmp / "processing" / "held"
+        R.RUNNER_SESSION_FILE = tmp / "work" / "runner-session.txt"
+        R.HEARTBEAT_FILE = tmp / "work" / "worker-alive.txt"
+        R.TURN_COUNT_FILE = tmp / "work" / "turn-count.txt"
+        R.HOOK_STATE_DIR = tmp / "hook-state"
         g["INBOX_DIR"].mkdir(parents=True)
         g["WORK_DIR"].mkdir(parents=True)
         g["HOOK_STATE_DIR"].mkdir(parents=True)
@@ -510,7 +512,9 @@ def main():
                 check(fn.__name__, False, f"exception: {e}")
     finally:
         R.call = real_call
-        g.update(saved)
+        for _k, _v in saved.items():
+            setattr(R, _k, _v)
+        R._set_inbox_dir(saved["INBOX_DIR"])
         shutil.rmtree(tmp, ignore_errors=True)
     ok = all(r["ok"] for r in PASS)
     print(json.dumps({"ok": ok, "results": PASS}, ensure_ascii=False, indent=2))

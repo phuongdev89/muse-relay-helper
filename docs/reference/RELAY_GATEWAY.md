@@ -1,4 +1,4 @@
-# RELAY GATEWAY CONNECTION GUIDE — CANONICAL VERSION (Muse) — v2.0.5 / patch_seq 9
+# RELAY GATEWAY CONNECTION GUIDE — CANONICAL VERSION (Muse) — v2.1.0 / patch_seq 10
 
 > Direct upgrade from 1.1.2/seq3 to 2.0.0/seq4, no intermediate OTA.
 > Pre-cutover snapshot: ~/workspace/agent-relay/snapshots/pre-cutover-1.1.2-seq3/
@@ -19,14 +19,14 @@
   (raw 32-byte base64; SHA-256 fingerprint
   <owner-public-key-sha256>).
   If the format is wrong or the fingerprint does not match, stop and report to the owner.
-- State: ~/workspace/agent-relay/config/state.json — RELAY_VERSION 2.0.5,
-  PATCH_SEQ 9, LAST_SEEN_PATCH_SEQ 9, used_nonces merged from the old system,
+- State: ~/workspace/agent-relay/config/state.json — RELAY_VERSION 2.1.0,
+  PATCH_SEQ 10, LAST_SEEN_PATCH_SEQ 10, used_nonces merged from the old system,
   snapshots 0/2/3 kept as-is + pre-cutover + "4": "4-2.0.0" (baseline
   created at cutover 2026-12-02 00:07, SHA-256 manifest verified 12/12) +
   "5": "5-2.0.1" + "6": "6-2.0.2" (stop/new commands, 2026-12-03) +
   "7": "7-2.0.3" (pipeline v2, 2026-12-05) +
-  "8": "9-2.0.5" (video_mode frames/ingredients + invalid_params with reason, 2026-12-09).
-  The next patch for this recipient must have version_seq >= 10.
+  "8": "10-2.1.0" (video_mode frames/ingredients + invalid_params with reason, 2026-12-09).
+  The next patch for this recipient must have version_seq >= 11.
 
 ## 2 — WEBSOCKET + HTTP FALLBACK
 - WebSocket: GET wss://muse-relay.lephuong.org/functions/v1/ws, headers
@@ -259,12 +259,12 @@ video; count 1-4; duration_seconds 5-10; resource_type
 "auto|md|txt|csv|docx|xlsx|zip"; reference_file_paths are gw://<uuid>/<name>,
 at most 4 for image/chat, at most 2 for video in frames mode,
 at most 5 for video in ingredients mode (default).
-video_mode (video action only, 2.0.5): "frames" — the reference images are
+video_mode (video action only, 2.1.0): "frames" — the reference images are
 start/end frames: the first image is the start frame, the second image is the end frame,
 at most 2 images; "ingredients" — reference images for creating the video: at most 5 images,
 the worker may use any subset, is not required to use them all, but must
 follow the prompt. If video_mode is not sent, the default is "ingredients".
-Validation errors (2.0.5): when params are invalid, submit failed with
+Validation errors (2.1.0): when params are invalid, submit failed with
 error_code "invalid_params" (or "recipient_mismatch", "invalid_command")
 and error as the specific reason (e.g. "reference_file_paths max 2 for video") so
 the gateway side knows what to fix — no longer just returning the constant alone.

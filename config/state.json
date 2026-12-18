@@ -9,15 +9,15 @@
     "websocket": true
   },
   "gateway_host": "muse-relay.lephuong.org",
-  "last_seen_patch_seq": 9,
-  "last_seen_version_seq": 9,
+  "last_seen_patch_seq": 10,
+  "last_seen_version_seq": 10,
   "main_chat_id": "<main-chat-id>",
   "note": "Example only — real values live in your local .env (see .env.example), never in this file. This copy keeps the shape, with <...> placeholders for every id/key.",
   "owner_public_key_b64": "<owner-public-key-b64>",
   "owner_public_key_sha256": "<owner-public-key-sha256>",
-  "patch_seq": 9,
+  "patch_seq": 10,
   "recipient_id": "<recipient-id>",
-  "semver": "2.0.5",
+  "semver": "2.1.0",
   "snapshots": {
     "0": "1.0.0",
     "2": "2-1.1.1",
@@ -35,7 +35,7 @@
     "<used-nonce>",
     "<used-nonce>"
   ],
-  "version": "2.0.5",
-  "version_seq": 9,
+  "version": "2.1.0",
+  "version_seq": 10,
   "worker_chat_id": "<worker-chat-id>"
 }

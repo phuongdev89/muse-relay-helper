@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "id": "agent-relay-stuck-chat",
+  "enabled": true,
+  "script_path": "~/hooks/scripts/agent-relay-stuck-chat.sh",
+  "prompt": "A simple relay chat message is stuck (wake payload gives message_id, age_seconds, and for processing-stuck whether a held_payload exists). This is the \"mì tôm\" fast path: answer it directly with relay.py, even though a worker may also be working on it — first submit wins server-side (idempotent per message_id + claim_id; a second submit gets 409 result_already_exists, which is fine). Steps: 1) Find the message: `relay.py locate --message-id <id>` — it may be in 1_pending/ (not yet collected) or 2_processing/ (collected by a dead runner). Read the sidecar <folder>/<message_id>.meta.json for claim_id and claim_expires_at; do not submit past expiry. 2) If processing/held/<message_id>.json exists, retry it VERBATIM with `relay.py submit-result --payload-file <held file>` — never compose a different payload when a held one exists. 3) Otherwise read the inbox <folder>/<id>.json for params.prompt and submit a short chat reply with `relay.py submit-result --message-id <id> --claim-id <claim_id> --status done --text \"<reply>\"`. 4) After a successful submit, relay.py moves the files to 3_responded/ automatically — never move or delete inbox files by hand. Only simple chat (action=chat) reaches this hook — never use it for image/video/command. Stay silent in the main chat unless the submit failed or the message could not be answered.",
+  "poll_interval_secs": 30,
+  "script_timeout_secs": 600,
+  "delivery": {
+    "surface": "main"
+  },
+  "presentation_locale": "vi-VN",
+  "created_at_ms": 1796147139710,
+  "updated_at_ms": 1796442039698
+}
