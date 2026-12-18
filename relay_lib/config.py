@@ -166,6 +166,19 @@ BUSY_PHANTOM_NO_PROGRESS_SECS = _env_int("RELAY_BUSY_PHANTOM_NO_PROGRESS_SECS", 
 PRODUCTION_GRACE_SECS = _env_int("RELAY_PRODUCTION_GRACE_SECS", 240)
 PRODUCTION_STAGES = ("claimed", "generating", "resource_ready",
                      "uploading", "submitted", "failed")
+# Async-media rescue (incident 2026-12-18, ported to 2.1.0-dev): worker
+# ended turn while background video subagent ran; file finished but
+# production stayed generating until 900s busy-phantom. If untouched
+# this long AND complete stable file exists in output_dir, watcher
+# marks resource_ready and recovers (never regenerate).
+ASYNC_OUTPUT_STALE_SECS = _env_int("RELAY_ASYNC_OUTPUT_STALE_SECS", 180)
+OUTPUT_STABLE_SECS = _env_int("RELAY_OUTPUT_STABLE_SECS", 10)
+MEDIA_EXTENSIONS = {
+    "video": (".mp4", ".mov", ".webm", ".m4v"),
+    "image": (".png", ".jpg", ".jpeg", ".webp"),
+    "audio": (".mp3", ".wav", ".m4a", ".ogg"),
+    "voice": (".mp3", ".wav", ".m4a", ".ogg"),
+}
 RESOURCE_ACTIONS = ("image", "video", "audio", "voice")
 PINNED_NO_RECOVERY_MESSAGES = _env_list("RELAY_PINNED_NO_RECOVERY_MESSAGES")
 BOOT_BRAKE_SECS = _env_int("RELAY_BOOT_BRAKE_SECS", 240)

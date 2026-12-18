@@ -31,7 +31,9 @@ Commands (run `python3 relay.py <cmd> --help` for flags):
   stop / new / watcher — owner commands: stop in-flight jobs / rotate
     the runner / read-only census (messages, runners, workers by state).
   drain-order / collect / recover / recover-scan / retire-idle-phantoms /
-    retire-busy-phantoms / production-update / runner-status / heartbeat /
+    retire-busy-phantoms / production-update / wait-output (blocking
+    in-turn async-media wait; generating requires output_dir) /
+    runner-status / heartbeat /
     report-progress / prune-retention / locate / wake-decision /
     stuck-scan / watcher-tick — Pipeline v2 inbox/runner commands.
   handle-command — handle a claimed action="command" message in code

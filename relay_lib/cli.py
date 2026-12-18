@@ -78,6 +78,12 @@ def main():
     pu.add_argument("--stage", required=True, choices=list(PRODUCTION_STAGES))
     pu.add_argument("--output-path", default=None)
     pu.add_argument("--output-dir", default=None)
+    wo = sub.add_parser("wait-output")
+    wo.add_argument("--message-id", required=True)
+    wo.add_argument("--output-dir", default=None)
+    wo.add_argument("--timeout-seconds", type=int, default=900)
+    wo.add_argument("--poll-seconds", type=int, default=15)
+    wo.add_argument("--stable-seconds", type=int, default=None)
     rst = sub.add_parser("runner-status")
     rst.add_argument("--action", choices=["create", "set", "heartbeat", "list", "delete", "alive"], required=True)
     rst.add_argument("--runner-id", default=None)
@@ -217,6 +223,14 @@ def main():
     if a.cmd == "production-update":
         res = production_update(a.message_id, a.stage,
                                 output_path=a.output_path, output_dir=a.output_dir)
+        print(json.dumps(res, ensure_ascii=False))
+        return 0 if res.get("ok") else 1
+    if a.cmd == "wait-output":
+        from relay_lib.runner import wait_output
+        res = wait_output(a.message_id, timeout_secs=a.timeout_seconds,
+                          poll_secs=a.poll_seconds,
+                          stable_secs=a.stable_seconds,
+                          output_dir=a.output_dir)
         print(json.dumps(res, ensure_ascii=False))
         return 0 if res.get("ok") else 1
     if a.cmd == "runner-status":

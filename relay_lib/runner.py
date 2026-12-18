@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 from relay_lib.config import *  # noqa: F401,F403
 from relay_lib.config import _DOTENV, _env, _env_int, _env_int_list, _env_list, _load_dotenv, _parse_dotenv_file, _read_state_value, _state_file_path, _worker_chat_id, _main_chat_id  # noqa: F401
 from relay_lib import config as _cfg  # noqa: F401
-__all__ = ['_set_inbox_dir', 'collect_batch', '_init_production_record', 'production_update', 'production_reuse_decision', 'hold_files', 'cleanup_after_submit', 'save_held_payload', '_runner_dir', '_runner_file', '_runner_lock', 'read_runner', '_update_runner', 'create_runner', 'set_runner_state', 'touch_runner_heartbeat', 'delete_runner', '_heartbeat_age_s', '_is_wedged_rec', 'is_runner_wedged', '_runner_last_progress_s', '_worker_alive_age_s', '_current_runner_uuid', '_wait_for_work_running', '_is_idle_phantom_rec', 'is_runner_idle_phantom', '_production_update_age_s', '_is_busy_phantom_rec', 'is_runner_busy_phantom', '_is_alive_rec', 'is_runner_alive', 'live_runners', 'list_runners', 'note_submit_done', 'heartbeat_loop', '_retire_phantom_runner', '_retire_wedged_runner', '_retire_busy_phantom_runner', 'recover_message', 'recover_scan', 'retire_idle_phantoms', 'retire_busy_phantoms', 'retire_orphan_runners', 'report_progress', 'prune_retention', '_read_wake_stamp', 'wake_decision', 'stuck_scan', 'watcher_tick', 'kill_workers', 'clean_relay']
+__all__ = ['_set_inbox_dir', 'collect_batch', '_init_production_record', 'production_update', 'wait_output', 'detect_completed_output', '_completed_output_candidate', 'production_reuse_decision', 'hold_files', 'cleanup_after_submit', 'save_held_payload', '_runner_dir', '_runner_file', '_runner_lock', 'read_runner', '_update_runner', 'create_runner', 'set_runner_state', 'touch_runner_heartbeat', 'delete_runner', '_heartbeat_age_s', '_is_wedged_rec', 'is_runner_wedged', '_runner_last_progress_s', '_worker_alive_age_s', '_current_runner_uuid', '_wait_for_work_running', '_is_idle_phantom_rec', 'is_runner_idle_phantom', '_production_update_age_s', '_is_busy_phantom_rec', 'is_runner_busy_phantom', '_is_alive_rec', 'is_runner_alive', 'live_runners', 'list_runners', 'note_submit_done', 'heartbeat_loop', '_retire_phantom_runner', '_retire_wedged_runner', '_retire_busy_phantom_runner', 'recover_message', 'recover_scan', 'retire_idle_phantoms', 'retire_busy_phantoms', 'retire_orphan_runners', 'report_progress', 'prune_retention', '_read_wake_stamp', 'wake_decision', 'stuck_scan', 'watcher_tick', 'kill_workers', 'clean_relay']
 
 def _set_inbox_dir(path):
     """Point the inbox at a different dir (self-test / tests tmp dirs).
@@ -92,6 +92,15 @@ def production_update(mid, stage, output_path=None, output_dir=None):
         return {"ok": False, "error": "message not found"}
     meta = read_meta(mid) or {}
     prod = dict(meta.get("production") or {})
+    if stage == "generating":
+        resolved_dir = (output_dir or prod.get("output_dir")
+                        or (str(Path(output_path).parent) if output_path else None))
+        if not resolved_dir:
+            return {"ok": False,
+                    "error": "output_dir_required_for_generating",
+                    "message_id": mid}
+        if prod.get("stage") != "generating" or not prod.get("generating_since"):
+            prod["generating_since"] = datetime.now(timezone.utc).isoformat()
     if output_dir is not None:
         prod["output_dir"] = output_dir
     if output_path is not None:
@@ -111,6 +120,106 @@ def production_update(mid, stage, output_path=None, output_dir=None):
     update_meta(mid, production=prod)
     return {"ok": True, "message_id": mid, "production": prod}
 
+def _parse_iso_ts(value):
+    try:
+        dt = datetime.fromisoformat(str(value)) if value else None
+    except Exception:
+        return None
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.timestamp()
+
+def _completed_output_candidate(mid, stable_secs=None, allow_existing=False):
+    """Newest complete media file in recorded output_dir for a message
+    still at generating, or None. Non-empty, created no earlier than
+    generating began (5s slack), untouched stable_secs. Reference/
+    thumbnail artefacts ignored. (Async-media rescue 2026-12-18.)"""
+    if stable_secs is None:
+        stable_secs = _cfg.OUTPUT_STABLE_SECS
+    from relay_lib.inbox import read_meta
+    meta = read_meta(mid) or {}
+    prod = meta.get("production") or {}
+    if prod.get("stage") != "generating":
+        return None
+    output_dir = prod.get("output_dir")
+    if not output_dir:
+        return None
+    root = Path(str(output_dir)).expanduser()
+    if not root.is_dir():
+        return None
+    exts = _cfg.MEDIA_EXTENSIONS.get(meta.get("action"))
+    if not exts:
+        exts = (_cfg.MEDIA_EXTENSIONS["video"] + _cfg.MEDIA_EXTENSIONS["image"]
+                + _cfg.MEDIA_EXTENSIONS["audio"])
+    since = _parse_iso_ts(prod.get("generating_since") or prod.get("updated_at"))
+    now = time.time()
+    candidates = []
+    for path in root.rglob("*"):
+        try:
+            if not path.is_file() or path.suffix.lower() not in exts:
+                continue
+            lowered = str(path).lower()
+            if "thumbnail" in lowered or "reference" in path.name.lower():
+                continue
+            st = path.stat()
+        except Exception:
+            continue
+        if st.st_size <= 0:
+            continue
+        if not allow_existing and since is not None and st.st_mtime < since - 5:
+            continue
+        if now - st.st_mtime < stable_secs:
+            continue
+        candidates.append((exts.index(path.suffix.lower()), -st.st_mtime, str(path)))
+    if not candidates:
+        return None
+    candidates.sort()
+    return candidates[0][2]
+
+def detect_completed_output(mid, stable_secs=None, allow_existing=False):
+    """Generating message with complete file on disk -> resource_ready."""
+    path = _completed_output_candidate(mid, stable_secs=stable_secs,
+                                       allow_existing=allow_existing)
+    if not path:
+        return None
+    res = production_update(mid, "resource_ready", output_path=path)
+    return path if res.get("ok") else None
+
+def wait_output(mid, timeout_secs=900, poll_secs=15, stable_secs=None,
+                output_dir=None):
+    """Blocking in-turn wait for async media: records generating
+    (output_dir required), polls, refreshes generating ~every 60s,
+    records resource_ready on complete stable file. Worker runs this
+    instead of ending turn for a background subagent handoff."""
+    from relay_lib.inbox import read_meta
+    meta = read_meta(mid) or {}
+    prod = meta.get("production") or {}
+    resolved_dir = output_dir or prod.get("output_dir")
+    if prod.get("stage") == "resource_ready" and prod.get("output_path"):
+        return {"ok": True, "message_id": mid,
+                "output_path": prod["output_path"], "production": prod}
+    res = production_update(mid, "generating", output_dir=resolved_dir)
+    if not res.get("ok"):
+        return res
+    deadline = time.time() + max(0, timeout_secs)
+    last_refresh = time.time()
+    while True:
+        path = detect_completed_output(mid, stable_secs=stable_secs,
+                                       allow_existing=True)
+        if path:
+            meta = read_meta(mid) or {}
+            return {"ok": True, "message_id": mid, "output_path": path,
+                    "production": meta.get("production")}
+        if time.time() >= deadline:
+            return {"ok": False, "error": "wait_output_timeout",
+                    "message_id": mid}
+        if time.time() - last_refresh >= 60:
+            production_update(mid, "generating", output_dir=resolved_dir)
+            last_refresh = time.time()
+        time.sleep(max(1, min(poll_secs, deadline - time.time())))
+
 def production_reuse_decision(mid):
     """For a re-claimed message: reuse the already-produced resource
     ({"reuse": True, "output_path": ...} — the new runner only uploads
@@ -122,6 +231,10 @@ def production_reuse_decision(mid):
     from relay_lib.inbox import read_meta
     meta = read_meta(mid) or {}
     prod = meta.get("production") or {}
+    if prod.get("stage") == "generating":
+        if detect_completed_output(mid):
+            meta = read_meta(mid) or {}
+            prod = meta.get("production") or {}
     if prod.get("stage") not in ("resource_ready", "uploading"):
         return {"reuse": False, "reason": f"stage={prod.get('stage')}",
                 "output_path": prod.get("output_path")}
@@ -764,6 +877,32 @@ def recover_message(mid, dry_run=False):
         return {"message_id": mid, "recovered": False,
                 "reason": "pinned-no-recovery", "runner": runner}
     prod = meta.get("production") or {}
+    if prod.get("stage") == "generating":
+        prod_age = _production_update_age_s(mid)
+        if prod_age is not None and prod_age >= _cfg.ASYNC_OUTPUT_STALE_SECS:
+            detected = (_completed_output_candidate(mid) if dry_run
+                        else detect_completed_output(mid))
+            if detected:
+                retries = int(meta.get("retries") or 0) + 1
+                if dry_run:
+                    return {"message_id": mid, "recovered": False,
+                            "reason": "async-output-ready",
+                            "would_move": FOLDER_PENDING,
+                            "output_path": detected, "retries": retries}
+                if retries > MAX_RETRIES:
+                    move_message(mid, FOLDER_EXCEPTION, retries=retries,
+                                 failed_reason="retry_exceeded")
+                    dest = FOLDER_EXCEPTION
+                else:
+                    move_message(mid, FOLDER_PENDING, retries=retries,
+                                 last_runner=None)
+                    dest = FOLDER_PENDING
+                if runner:
+                    _retire_busy_phantom_runner(runner)
+                return {"message_id": mid, "recovered": True, "dest": dest,
+                        "reason": "async-output-ready",
+                        "output_path": detected, "retries": retries,
+                        "runner": runner}
     if prod.get("stage") in ("generating", "resource_ready", "uploading"):
         prod_age = _production_update_age_s(mid)
         if prod_age is not None and prod_age < PRODUCTION_GRACE_SECS:
