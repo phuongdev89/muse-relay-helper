@@ -9,7 +9,7 @@
 - Gateway host (only one): muse-relay.lephuong.org
 - Recipient: `<recipient-id>`
 - `PATCH_PUBLIC_KEY`: `<owner-public-key-b64>` (provided in the install prompt)
-- Fresh-install baseline: `RELAY_VERSION="2.1.0"`, `PATCH_SEQ=10`, `LAST_SEEN_PATCH_SEQ=10`, `VERSION_SEQ=8`, snapshot `"10-2.1.0"`. The next signed patch needs `version_seq >= 11`.
+- Fresh-install baseline: `RELAY_VERSION="2.1.0"`, `PATCH_SEQ=10`, `LAST_SEEN_PATCH_SEQ=10`, `VERSION_SEQ=10`, snapshot `"10-2.1.0"`. The next signed patch needs `version_seq >= 11`.
 - Release tag: `v2.1.0-seq.10` (repo `git@github.com:phuongdev89/muse-relay-helper.git`, branch `main`).
 
 ## How to use this checklist
@@ -27,10 +27,10 @@ If any part is missing or unverified, state exactly what is missing and report i
 ## Checklist
 
 - [ ] Read the repo https://github.com/phuongdev89/muse-relay-helper (branch `main`) and use its code directly where possible; if the environment does not allow that, use it as a reference and copy it with adjustments. Code, connectors, hooks, and crons have been checked and fit the environment. Tokens go only through the Secure Vault / connector, never in files, logs, env, or memory; the 32-byte public key and fingerprint match.
-- [ ] Read `docs/AGENT_RELAY_GUIDE.md` (the detailed deployment guide for helper 2.1.0) and `docs/prompts/cai-moi-relay-2.0.4.md` (the short guide sent to a new Muse); version/seq in every doc matches 2.1.0/8, with no place still showing 2.0.3/7 as the current version (except history entries in CHANGELOG and upgrade prompts for old releases).
+- [ ] Read `docs/AGENT_RELAY_GUIDE.md` (the detailed deployment guide for helper 2.1.0) and `docs/prompts/cai-moi-relay-2.1.0.md` (the short guide sent to a new Muse); version/seq in every doc matches 2.1.0/10, with no place still showing 2.0.3/7 as the current version (except history entries in CHANGELOG and upgrade prompts for old releases).
 - [ ] Installed and verified the Relay Watcher repo https://github.com/phuongdev89/muse-webapp-relay-watcher (branch `main`): read README.md, space.json, and server/src/privileged.ts; `RELAY_DIR` points to the correct local relay directory; `python3 relay.py supervisor-check` returns valid JSON; `bun install && bun run typecheck` is clean; and the space with slug `giam-sat-relay` has been deployed (or it has been clearly reported that the environment lacks permission to publish a space).
 - [ ] Without a token: `claim_message` and WS are rejected with 401. With a token: WS welcome shows the correct recipient; every request uses the correct host, User-Agent `MuseRelayGateway/<semver> (patch_seq <seq>) from state.json`, and credentials are not sent on redirect.
-- [ ] State is 2.1.0/8/8 with snapshot `"10-2.1.0"`; tag `v2.1.0-seq.10` has been pushed (`git describe --tags --abbrev=0` returns the correct tag); version / usage / stop / new run in code following the command schema. Local fixes keep version/seq unchanged.
+- [ ] State is 2.1.0/10/8 with snapshot `"10-2.1.0"`; tag `v2.1.0-seq.10` has been pushed (`git describe --tags --abbrev=0` returns the correct tag); version / usage / stop / new run in code following the command schema. Local fixes keep version/seq unchanged.
 - [ ] `video_mode` 2.1.0: video `frames` allows at most 2 images (image 1 = start frame, image 2 = end frame), `ingredients` allows at most 5 reference images, the default is `ingredients`; image/chat allows at most 4; `video_mode` other than `frames` / `ingredients`, or set on a non-video action, is rejected. Validation errors return the specific reason in `error` and the constant in `error_code` (for example `error`: `"reference_file_paths max 2 for video"`, `error_code`: `"invalid_params"`).
 - [ ] Ping JSON every 75s includes `relay_version`, `patch_seq`, and status Live/Sleep from the runner heartbeat; native ping/pong still works. The owner sees the status and the last received time updated on the dashboard.
 - [ ] A WS bell leads to an HTTP claim-save, with atomic inbox write/acquire; of two consumers, only one handles a message. The chat lease defaults to 10 minutes; use the real `claim_expires_at`. Uploads missing claim IDs are rejected; submitted resources are bound to the correct claim.
@@ -50,8 +50,11 @@ If any part is missing or unverified, state exactly what is missing and report i
 - [ ] Patches apply only when the owner allows it and the Ed25519 signature is valid; seq <= 10 is rejected; the next signed patch needs `version_seq >= 11`; snapshot / rollback and nonce / seq anti-reuse pass.
 - [ ] Burst tests for plain chat and for each resource-creating action follow the instructions; group rules allow at most one @Name, forbid @all, and history is context only; `safety_check_failed` and `out_of_scope` follow the contract.
 - [ ] The owner sends one real message from the dashboard: 1_pending -> 2_processing -> 3_responded happens exactly once, with one result, with the `message_id` and the real claim/submit times as evidence.
-- [ ] The appropriate tests in the repo have been run, and tests have been added for the adjusted parts; self-test is 29/29, with the self-test, pipeline, busy-phantom, ping-status, and wait-heartbeat groups checked as actually run in the repo.
+- [ ] The appropriate tests in the repo have been run, and tests have been added for the adjusted parts; self-test is 30/30, with the self-test, pipeline, busy-phantom, ping-status, and wait-heartbeat groups checked as actually run in the repo.
 - [ ] After the checklist passes, enable the listener, the 5 hooks, and both scheduled tasks; confirm enabled / Asia/Saigon / next run for each task. Check liveness while the web chat is closed with a test message sent by the owner, recording the real claim time.
+
+- [ ] Deploy pack from `deploy/` installed: 5 hooks, supervisor cron body, `WORKER_PROMPT.md`, connector doc; every value via `.env`/config, no hard-coded ids/paths; `RELAY_CONNECTOR_ID` read from `.env`; User-Agent is `MuseRelayGateway/<semver> (patch_seq <seq>)` from state.
+- [ ] `relay.py kill --dry-run` and `relay.py clean` (dry-run) report correctly and delete nothing; clean never touches `inbox-held/`. Command `/watcher` returns exactly `messages`/`runners`/`workers`, each with `total` plus per-state attributes.
 
 ## Report
 
