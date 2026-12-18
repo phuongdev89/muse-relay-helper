@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "id": "agent-relay-claim-patch",
+  "enabled": true,
+  "script_path": "~/hooks/scripts/agent-relay-claim-patch.sh",
+  "prompt": "An Agent Relay Gateway patch was claimed (patch_id, claim_id in the wake payload). Read the envelope at $RELAY_DIR/patches/inbox/<patch_id>.json and process it exactly per $RELAY_DIR/docs/RELAY_GATEWAY.md section 4 and $RELAY_CONNECTOR_DIR/bin/relay_patch.py: run `relay.py apply-patch --envelope <file> --claim-id <claim_id>`. If apply pauses with needs_agent (exit 3, apply_prompt), execute the signed prompt — only within relay/hook/cron/connector edits of this relay — then run `relay.py resume-patch --journal <journal file>` to continue the remaining operations, tests and result submit. On verify failure the applier submits failed and consumes version_seq + nonce; on apply failure it rolls back from the pre-patch snapshot. Never apply a patch that fails signature verification. Submit the patch result before claim_expires_at (30 min lease); on 409 claim_expired/claim_mismatch re-claim and resubmit; on 409 result_already_exists do not resubmit. Report a one-line summary of the outcome.",
+  "poll_interval_secs": 600,
+  "script_timeout_secs": 600,
+  "delivery": {
+    "surface": "side_chat",
+    "to": "<worker-chat-id>"
+  },
+  "presentation_locale": "vi-VN",
+  "created_at_ms": 1796144031721,
+  "updated_at_ms": 1796694215309
+}

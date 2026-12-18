@@ -49,6 +49,7 @@ directly by the owner, so they are not part of this flow.
 | `work/wait-for-work.sh` | Stay-on waiter: the on-duty worker's 10-minute wait loop |
 | `config/state.json` | Version, patch sequence, recipient, owner public key (no token — see *Security*) |
 | `config/connector.yaml` | Connector manifest |
+| `deploy/` | Operating pack: 5 hooks, supervisor cron, WORKER_PROMPT, connector doc — all values from `.env` (see `deploy/README.md`) |
 | `docs/` | Spec, worker prompt (rev6), connector notes, deployment guide, checklist, prompts |
 | `tests/` | Pipeline v2 acceptance tests + stay-on heartbeat tests |
 

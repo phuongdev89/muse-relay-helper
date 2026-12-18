@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "id": "agent-relay-watchdog",
+  "enabled": true,
+  "script_path": "~/hooks/scripts/agent-relay-watchdog.sh",
+  "prompt": "Agent Relay Gateway watchdog wake — the payload says why. Follow the standing rules in this chat's first instruction (RELAY_GATEWAY.md + CONNECTOR.md — re-read only if unsure). Handle ONLY that reason: (1) relay-inbox-pending (message_id): the message sits in 1_pending/ uncollected for >$RELAY_STUCK_PROCESSING_AGE_S s — the on-duty worker is wedged or dead. Create your runner (`relay.py runner-status create --runner-id <new uuid>`, start `relay.py heartbeat` detached in the background with `setsid nohup python3 $RELAY_HELPER_PATH heartbeat --runner-id <uuid> >>$RELAY_DIR/work/heartbeat-<uuid>.log 2>&1 < /dev/null &` and verify with `pgrep -f \"relay.py heartbeat --runner-id <uuid>\"` — if it will not stay up, continue anyway, the stay-on waiter keeps the heartbeat fresh), then `relay.py collect --runner-id <uuid>` and process the batch (single consumer per batch, submit once before claim_expires_at, gw:// file_paths, @mention routing only in output.text, no @ = owner only, @all banned). If collect returns empty, stop. (2) relay-processing-expired (message_id): run `relay.py recover --message-id <id>`; if it returns to 1_pending, collect + process it as in (1) — re-claim with `relay.py claim-save` first if the old lease expired on the gateway, and re-upload files under the new claim_id, never reuse old gw:// paths; if recover moved it to 0_exception, report that and stop. (3) relay-patch-pending (patch_id): run `relay.py apply-patch --envelope $RELAY_DIR/patches/inbox/<patch_id>.json` (verify signature first; never apply a failed signature; apply_prompt pauses with exit 3 — execute the signed prompt only within relay/hook/cron/connector edits, then `relay.py resume-patch --journal <journal>`). (4) relay-ws-stale: restart the WS listener in the background with `relay.py ws-listen`, then verify $RELAY_DIR/work/ws-heartbeat.json refreshes within 60s. Usage/command claims never reach this hook (answered in code via subscription-status). After finishing a message job (cases 1-2), stay-on (rev.5, bắt buộc): nếu là lượt dậy mới thì tạo runner bằng `relay.py runner-status create` (đã reset turn-count.txt và runner-session.txt); chạm nhịp tim $RELAY_DIR/work/worker-alive.txt trước mỗi bước dài; rồi chạy `bash $RELAY_DIR/work/wait-for-work.sh $RELAY_STAY_ON_MAX_S <uuid-của-runner-vừa-tạo>` để trực thêm 10 phút (LUÔN truyền runner uuid — script tự giữ nhịp tim runner + post idle/sleeping) — NEW thì collect + xử lý chùm mới rồi trực tiếp lượt 600s mới, IDLE/ROTATE thì báo cáo rồi thoát, không xóa worker-alive.txt. Report a one-line summary; stay silent in the main chat unless a submit failed, a file was held, or the listener could not be restarted.",
+  "poll_interval_secs": 120,
+  "script_timeout_secs": 600,
+  "delivery": {
+    "surface": "side_chat",
+    "to": "<worker-chat-id>"
+  },
+  "presentation_locale": "vi-VN",
+  "created_at_ms": 1796144833014,
+  "updated_at_ms": 1796694215467
+}
