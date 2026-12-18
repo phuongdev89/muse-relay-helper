@@ -335,7 +335,7 @@ def main():
         data = b"agent-relay acceptance probe"
         req = urllib.request.Request(BASE + "/upload", data=data, method="POST")
         req.add_header("Content-Type", "application/octet-stream")
-        req.add_header("User-Agent", USER_AGENT)
+        req.add_header("User-Agent", user_agent())
         req.add_header("X-File-Name", "probe.txt")
         req.add_header("X-Content-Sha256", hashlib.sha256(data).hexdigest())
         try:

@@ -91,6 +91,17 @@ RELAY_DIR = Path(os.path.expandvars(os.path.expanduser(_env("RELAY_DIR", str(HOM
 
 STATE_FILE = RELAY_DIR / "config" / "state.json"
 
+def user_agent(state=None):
+    """User-Agent from current state semver/patch_seq, read at call time."""
+    if state is None:
+        try:
+            state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            state = {}
+    semver = state.get("semver") or state.get("version") or "unknown"
+    seq = state.get("patch_seq")
+    return f"MuseRelayGateway/{semver}" + (f" (patch_seq {seq})" if seq is not None else "")
+
 SNAP_DIR = RELAY_DIR / "snapshots"
 
 PATCH_DIR = RELAY_DIR / "patches"

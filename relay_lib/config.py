@@ -179,7 +179,21 @@ GROUPS_DIR = RELAY_DIR / "groups"
 PATCHES_DIR = RELAY_DIR / "patches"
 PATCH_INBOX = PATCHES_DIR / "inbox"
 RELAY_LOCAL_ROOT = Path(os.path.expandvars(os.path.expanduser(_env("RELAY_LOCAL_ROOT", str(Path(HOME) / "workspace" / "your_files" / "uploads" / "Relay")))))
-USER_AGENT = _env("RELAY_USER_AGENT", "MuseRelayGateway/2.0.0")
+def user_agent(state=None):
+    """User-Agent from current state semver/patch_seq, read at call time.
+
+    Never hardcode a version here (it was pinned to an old version while state
+    moved on); RELAY_USER_AGENT in .env is likewise ignored for the
+    version so a stale .env cannot pin an old UA.
+    """
+    if state is None:
+        try:
+            state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            state = {}
+    semver = state.get("semver") or state.get("version") or "unknown"
+    seq = state.get("patch_seq")
+    return f"MuseRelayGateway/{semver}" + (f" (patch_seq {seq})" if seq is not None else "")
 FEATURES = {"usage": True, "version": True, "patch_ed25519": True,
             "websocket": True, "long_poll": True, "gateway_files": True,
             "pipeline_v2": True}

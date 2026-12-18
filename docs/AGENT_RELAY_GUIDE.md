@@ -90,7 +90,7 @@ All deployment values (host, recipient, chat ids, owner public key, paths, thres
 - `recipient`: `<UUID>` (the agent-identifying UUID — fill in per Muse)
 - Headers on every versioned HTTP call: `X-Relay-Version`, `X-Patch-Seq`; WS ping carries `{relay_version, patch_seq, status}`.
 - Header `X-Status`: `Live` when a runner is on duty, `Sleep` when no one is — sent on the WS ping payload, on every HTTP call with version headers, and in the WS handshake on connect.
-- HTTP User-Agent: `MuseRelayGateway/2.0.0` (Cloudflare blocks Python's default User-Agent — 403/1010). WS must go through the egress proxy (`CONNECT`) because the surrogate token is only swapped at the proxy; direct TLS sends the raw surrogate and returns 401.
+- HTTP User-Agent: `MuseRelayGateway/<semver> (patch_seq <seq>) from state.json` (Cloudflare blocks Python's default User-Agent — 403/1010). WS must go through the egress proxy (`CONNECT`) because the surrogate token is only swapped at the proxy; direct TLS sends the raw surrogate and returns 401.
 - Every `submit_result` carries the headers `X-Worker-Chat-Id` (worker chat) and `X-Runner-Id` (current runner).
 
 ## 5. Deploying code (`relay.py`)

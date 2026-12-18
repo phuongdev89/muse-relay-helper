@@ -68,7 +68,7 @@ def call(path, payload, with_auth=True, version_headers=False, timeout=None, ext
     BASE = _cfg.BASE  # refresh from config at call time
     CONNECTOR = _cfg.CONNECTOR  # refresh from config at call time
     HTTP_TIMEOUT_S = _cfg.HTTP_TIMEOUT_S  # refresh from config at call time
-    USER_AGENT = _cfg.USER_AGENT  # refresh from config at call time
+    USER_AGENT = _cfg.user_agent()  # from state at call time
     load_state = _cfg.load_state  # refresh from config at call time
     if timeout is None:
         timeout = HTTP_TIMEOUT_S
@@ -225,7 +225,7 @@ def _upload_file_locked(path, message_id, claim_id, filename=None,
     ALLOWED = _cfg.ALLOWED  # refresh from config at call time
     BASE = _cfg.BASE  # refresh from config at call time
     CONNECTOR = _cfg.CONNECTOR  # refresh from config at call time
-    USER_AGENT = _cfg.USER_AGENT  # refresh from config at call time
+    USER_AGENT = _cfg.user_agent()  # from state at call time
     from relay_lib.inbox import read_meta
     from relay_lib.inbox import update_meta
     from relay_lib.runner import production_update
@@ -291,7 +291,7 @@ def download_file(file_id=None, signed_url=None, out=None, sha256=None):
     ALLOWED = _cfg.ALLOWED  # refresh from config at call time
     BASE = _cfg.BASE  # refresh from config at call time
     CONNECTOR = _cfg.CONNECTOR  # refresh from config at call time
-    USER_AGENT = _cfg.USER_AGENT  # refresh from config at call time
+    USER_AGENT = _cfg.user_agent()  # from state at call time
     WORK_DIR = _cfg.WORK_DIR  # refresh from config at call time
     if signed_url:
         req = urllib.request.Request(signed_url, method="GET")

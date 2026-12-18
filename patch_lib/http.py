@@ -29,8 +29,8 @@ def call_patch(path, payload):
     req.add_header("Content-Type", "application/json")
     # Cloudflare blocks the default Python-urllib UA with 403/1010 (same
     # bug as relay.py staging): send the gateway UA on every patch call.
-    req.add_header("User-Agent", "MuseRelayGateway/2.0.0")
     state = load_state()
+    req.add_header("User-Agent", _cfg.user_agent(state))
     req.add_header("X-Relay-Version", str(state.get("semver")))
     req.add_header("X-Patch-Seq", str(state.get("patch_seq")))
     add_surrogate_to_request(req, _cfg.CONNECTOR_ID, allowed_hosts=ALLOWED)

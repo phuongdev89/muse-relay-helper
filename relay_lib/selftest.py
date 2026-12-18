@@ -162,9 +162,13 @@ def self_test():
     # 3. version headers are read from state at call time (source check)
     try:
         src = _all_source()
+        state = load_state()
+        ua = _cfg.user_agent(state)
         ok = ('add_header("X-Relay-Version"' in src and 'add_header("X-Patch-Seq"' in src
-              and "load_state()" in src and 'str(state.get("semver"))' in src)
-        results["version-headers"] = {"ok": ok, "detail": "claim/claim_patch send X-Relay-Version/X-Patch-Seq from state"}
+              and "load_state()" in src and 'str(state.get("semver"))' in src
+              and ua == f"MuseRelayGateway/{state['semver']} (patch_seq {state['patch_seq']})"
+              and "MuseRelayGateway/" + "2.0.0" not in src)
+        results["version-headers"] = {"ok": ok, "detail": f"X-Relay-Version/X-Patch-Seq + UA from state: {ua}"}
     except Exception as e:
         results["version-headers"] = {"ok": False, "detail": str(e)}
     # 3b. submit headers: X-Worker-Chat-Id from state, X-Runner-Id from

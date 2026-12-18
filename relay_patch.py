@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Agent Relay Gateway maintenance patch channel, version 2.0.0 (patch_seq 4).
+"""Agent Relay Gateway maintenance patch channel, version/seq from state.json.
 
 Patching rides on the Relay Gateway as transport (functions claim_patch /
 submit_patch_result) with the SHARED relay_token
