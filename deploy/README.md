@@ -37,6 +37,7 @@ No deploy piece hardcodes a deployment value; scripts load `.env` first
 | `RELAY_MAIN_CHAT_ID` | cron supervisor reporting |
 | `RELAY_DIR` | hooks, cron, WORKER_PROMPT, wait-for-work.sh (inbox/work/patches) |
 | `RELAY_HELPER_PATH` | hooks, cron, WORKER_PROMPT, wait-for-work.sh |
+| `RELAY_CONNECTOR_ID` | relay.py + relay_patch.py credential connector (fallback `custom.agent-relay`; set `custom.muse-relay` if that is your connector) |
 | `RELAY_CONNECTOR_DIR` | CONNECTOR.md, connector.yaml placement |
 | `RELAY_LOCAL_ROOT` | WORKER_PROMPT (local copies of uploads) |
 | `RELAY_HOOK_STATE_DIR` | hook scripts state files |

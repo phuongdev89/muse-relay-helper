@@ -33,7 +33,7 @@ def call_patch(path, payload):
     state = load_state()
     req.add_header("X-Relay-Version", str(state.get("semver")))
     req.add_header("X-Patch-Seq", str(state.get("patch_seq")))
-    add_surrogate_to_request(req, "custom.agent-relay", allowed_hosts=ALLOWED)
+    add_surrogate_to_request(req, _cfg.CONNECTOR_ID, allowed_hosts=ALLOWED)
     try:
         with urllib.request.build_opener(NoRedirect()).open(req, timeout=30) as resp:
             return resp.status, read_json_response(resp)

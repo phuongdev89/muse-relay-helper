@@ -99,6 +99,8 @@ PATCH_INBOX = PATCH_DIR / "inbox"
 
 RELAY_PY = Path(os.path.expandvars(os.path.expanduser(_env("RELAY_HELPER_PATH", str(HOME / "workspace" / "custom-connectors" / "custom.agent-relay" / "bin" / "relay.py")))))
 
+CONNECTOR_ID = _env("RELAY_CONNECTOR_ID", "custom.agent-relay")
+
 CONNECTOR_DIR = Path(os.path.expandvars(os.path.expanduser(_env("RELAY_CONNECTOR_DIR", str(HOME / "workspace" / "custom-connectors" / "custom.agent-relay")))))
 
 CONNECTOR_DOC = CONNECTOR_DIR / "CONNECTOR.md"
