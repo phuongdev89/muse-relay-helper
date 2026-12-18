@@ -3,6 +3,22 @@
 Change history for the relay helper (`relay.py` + docs + `config/state.json` in this repo). The current version is read from `config/state.json` (`semver` / `patch_seq`); the live build runs from `~/workspace/agent-relay/` and the connector copy lives at `~/workspace/custom-connectors/custom.agent-relay/`.
 Full docs for each release: `docs/reference/RELAY_GATEWAY.md` (canonical) and `docs/reference/CONNECTOR.md`.
 
+## [2.1.0] — 2026-12-18 (patch_seq 10)
+
+- Split `relay.py`/`relay_patch.py` into `relay_lib/`/`patch_lib/` (thin shims).
+- New `kill` / `clean` commands (cmdline-verified pids; clean dry-run by default, never touches `inbox-held/`).
+- New owner command `watcher`: messages/runners/workers census by state.
+- Deploy pack in `deploy/` (5 hooks, supervisor cron, WORKER_PROMPT, connector doc), all values via `.env`/config.
+- `RELAY_CONNECTOR_ID` read from `.env`; User-Agent built from state semver/patch_seq (no hardcoded version).
+- Async-media rescue: `generating` requires `output_dir`, `wait-output` in-turn wait, watcher rescue after `RELAY_ASYNC_OUTPUT_STALE_SECS=180`.
+- Not yet included (waiting on Gemini server side): multi-submit progress, proactive submit without claim_id, `X-Muse-Id` header. Gateway unchanged still works.
+- Seq 10 is used for this release; the next signed patch from Gemini must have `version_seq >= 11`.
+- Self-test 30/30.
+
+## [2.0.5] — 2026-12-17 (patch_seq 9, on `main`)
+
+- Autonomous-flow fix released as 2.0.5/seq 9 (tag `v2.0.5-seq.9`).
+
 ## [2.0.4] — 2026-12-09 (patch_seq 8)
 
 - Added `video_mode` for the `video` action (`validate_params`):

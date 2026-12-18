@@ -1,6 +1,6 @@
 """Patch channel configuration: .env loading, constants, state.
 
-Split out of relay_patch.py in 2.1.0-dev. No behaviour change.
+Split out of relay_patch.py in 2.1.0. No behaviour change.
 """
 import argparse, base64, hashlib, json, os, re, shutil, subprocess, sys, tempfile, urllib.error, urllib.request
 from datetime import datetime, timezone, timedelta

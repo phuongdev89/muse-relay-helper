@@ -83,7 +83,7 @@ operations, run tests, roll back on failure, write the patch result.
 Snapshots live in ~/workspace/agent-relay/snapshots/<patch_seq>-<semver>/
 and the 1.0.0 snapshot is always kept.
 
-Thin shim — all implementation lives in patch_lib/ (2.1.0-dev):
+Thin shim — all implementation lives in patch_lib/ (2.1.0):
 config (.env, constants, state) patch_lib/config.py; strict JSON /
 Ed25519 verify / manifest validation patch_lib/verify.py; snapshot /
 apply / rollback patch_lib/apply.py; claim_patch / submit_patch_result

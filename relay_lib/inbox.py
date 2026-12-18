@@ -1,6 +1,6 @@
 """Relay inbox: state folders, sidecars, claim-save / claim handling.
 
-Split out of relay.py in 2.1.0-dev (step 2). No behaviour change.
+Split out of relay.py in 2.1.0 (step 2). No behaviour change.
 
 Path resolution: the folder constants and INBOX_DIR / GROUPS_DIR are
 read from relay_lib.config at CALL time (_cfg.INBOX_DIR), not copied

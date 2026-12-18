@@ -1,6 +1,6 @@
 """Relay helper configuration: .env loading, constants, state.
 
-Split out of relay.py in 2.1.0-dev (step 1). No behaviour change except
+Split out of relay.py in 2.1.0 (step 1). No behaviour change except
 code_sha256(), which now hashes the relay.py shim plus every file under
 the relay_lib/ package (sorted), instead of hashing a single relay.py file.
 """
@@ -166,7 +166,7 @@ BUSY_PHANTOM_NO_PROGRESS_SECS = _env_int("RELAY_BUSY_PHANTOM_NO_PROGRESS_SECS", 
 PRODUCTION_GRACE_SECS = _env_int("RELAY_PRODUCTION_GRACE_SECS", 240)
 PRODUCTION_STAGES = ("claimed", "generating", "resource_ready",
                      "uploading", "submitted", "failed")
-# Async-media rescue (incident 2026-12-18, ported to 2.1.0-dev): worker
+# Async-media rescue (incident 2026-12-18, ported to 2.1.0): worker
 # ended turn while background video subagent ran; file finished but
 # production stayed generating until 900s busy-phantom. If untouched
 # this long AND complete stable file exists in output_dir, watcher

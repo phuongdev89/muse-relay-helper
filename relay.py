@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Agent Relay Gateway helper, version 2.0.4 (patch_seq 8).
+"""Agent Relay Gateway helper, version 2.1.0 (patch_seq 10).
 
-Thin shim — all implementation lives in relay_lib/ (2.1.0-dev).
+Thin shim — all implementation lives in relay_lib/ (2.1.0).
 Run: python3 relay.py <command> [options]   (see `python3 relay.py --help`)
 
 Config (.env > state.json, never hardcoded; RELAY_TOKEN only in the

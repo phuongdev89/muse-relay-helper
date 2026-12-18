@@ -1,4 +1,4 @@
-"""Relay lib: selftest. Split out of relay.py in 2.1.0-dev.
+"""Relay lib: selftest. Split out of relay.py in 2.1.0.
 
 No behaviour change. Cross-module calls use lazy imports inside
 functions to avoid import cycles; config values are refreshed from

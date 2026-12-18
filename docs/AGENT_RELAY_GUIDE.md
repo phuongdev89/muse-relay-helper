@@ -1,6 +1,6 @@
-# Detailed deployment guide — Relay Helper 2.0.4
+# Detailed deployment guide — Relay Helper 2.1.0
 
-> Protocol version: **2.0.4 / patch_seq 8 / version_seq 8**.
+> Protocol version: **2.1.0 / patch_seq 10 / version_seq 10**.
 > `relay.py` SHA-256: `4d04a000b8ee948249211cebfa50693b7580c3b832cdee52a75e1a578322443b`.
 > Self-test: **29/29**. Repo: `git@github.com:phuongdev89/muse-relay-helper.git`
 > (branch `main`). Only gateway: `muse-relay.lephuong.org`
@@ -44,7 +44,7 @@ Ground rules:
   | `3_responded/` | Submitted done |
   | `4_failed/` | Submitted failed (sidecar: `failed_reason`) |
 
-- **Reference limits (2.0.4).** Video: `video_mode` `frames` allows at most 2 images (image 1 = start frame, image 2 = end frame), `ingredients` allows at most 5 reference images (the worker may use any subset but must follow the prompt); **the default is `ingredients`**. Image/chat: at most 4. `video_mode` only matters when `action == "video"`; values other than `frames` / `ingredients` are rejected. Validation errors return the specific reason in `error` and the constant in `error_code` (for example `error`: `"reference_file_paths max 2 for video"`, `error_code`: `"invalid_params"`).
+- **Reference limits (2.1.0).** Video: `video_mode` `frames` allows at most 2 images (image 1 = start frame, image 2 = end frame), `ingredients` allows at most 5 reference images (the worker may use any subset but must follow the prompt); **the default is `ingredients`**. Image/chat: at most 4. `video_mode` only matters when `action == "video"`; values other than `frames` / `ingredients` are rejected. Validation errors return the specific reason in `error` and the constant in `error_code` (for example `error`: `"reference_file_paths max 2 for video"`, `error_code`: `"invalid_params"`).
 - **Video generation IS available** (verified 2026-12-11 by a direct test at the owner's request: a 10s 1280x720 MP4 generated successfully). Process `action: video` messages normally: download the reference files fresh, generate the video, upload the resulting file, and submit `done` with its `gw_path`. Never pre-fail a video message as `video_not_available`; submit `failed` only if the generation tool itself actually returns an error, and report that real error. (An earlier version of this guide wrongly claimed `403 video_not_available` for this account/region, which caused nine video messages on 2026-12-11 to be failed without any generation attempt.)
 
 ## 2. Before deploying
@@ -79,7 +79,7 @@ All deployment values (host, recipient, chat ids, owner public key, paths, thres
 
 - Live: `~/workspace/agent-relay/config/state.json`.
 - Template in the repo: `~/workspace/agent-relay-helper/config/state.json`.
-- Current: `2.0.4 / patch_seq 8 / version_seq 8` (`last_seen_patch_seq 8`, `last_seen_version_seq 8`).
+- Current: `2.1.0 / patch_seq 10 / version_seq 10` (`last_seen_patch_seq 10`, `last_seen_version_seq 10`).
 - Change the version in state only when releasing a new build (section 9). Local fixes **do not** bump version/seq.
 - The owner's Ed25519 public key (for verifying patch-manifest signatures): `<owner-public-key-b64>` — provided in the install prompt, pinned in the relay's durable state file (`RELAY_OWNER_PUBLIC_KEY_B64` in `.env`, fallback `config/state.json`).
 
@@ -102,8 +102,8 @@ How to deploy a new `relay.py` build (repo → live + connector):
 3. Edit the code in the **repo** first, run the self-test (section 8), and commit.
 4. Copy `relay.py` from the repo to **both** places: the live tree (`~/workspace/agent-relay/relay.py`) and the connector copy (`~/workspace/custom-connectors/custom.agent-relay/bin/relay.py`). Copy `work/wait-for-work.sh` to `~/workspace/agent-relay/work/` too if it changed. Docs and tests do not need deploying.
 5. **Verify all 3 copies are identical** with `diff` (or SHA-256).
-6. **Verify the version**: `relay.py version` must return `2.0.4 / patch_seq 8`. Record the SHA-256 of the deployed build in the snapshot.
-7. **Snapshot the release**: `~/workspace/agent-relay/snapshots/<seq>-<version>/` (for example `8-2.0.4/`), containing code + state + manifest SHA-256.
+6. **Verify the version**: `relay.py version` must return `2.1.0 / patch_seq 10`. Record the SHA-256 of the deployed build in the snapshot.
+7. **Snapshot the release**: `~/workspace/agent-relay/snapshots/<seq>-<version>/` (for example `10-2.1.0/`), containing code + state + manifest SHA-256.
 
 ## 6. Runner — the lifecycle of one wake
 
@@ -151,7 +151,7 @@ All 3 retire the runner to `done` so the orphaned loop exits on the next tick.
 ## 8. Verification after deployment
 
 ```bash
-python3 relay.py version     # must return 2.0.4 / patch_seq 8
+python3 relay.py version     # must return 2.1.0 / patch_seq 10
 python3 relay.py self-test   # 30/30, no network needed
 python3 tests/test-pipeline-v2.py             # 11 acceptance tests, fake gateway
 python3 tests/test-wait-heartbeat-20261205.py # 11 tests, uses the real work/wait-for-work.sh
@@ -159,27 +159,26 @@ python3 tests/test-wait-heartbeat-20261205.py # 11 tests, uses the real work/wai
 
 `test-wait-heartbeat` runs on the live tree — in the repo, run it with a `HOME` shim (see `docs/reference/GUIDE.md` §9 for the exact command; the test cleans up its own runners, and leftover runtime files are removed by hand after running).
 
-End-to-end check: ask the owner to send one real message from the dashboard, and watch it go `1_pending` → `2_processing` → `3_responded` exactly once, with no duplicate result. When upgrading another Muse to 2.0.4: use the prompt `docs/prompts/nang-cap-2.0.3-len-2.0.4.md` (short, asking that Muse to take the helper code for use first; only edit its own code if it keeps a separate build). On failure, stop, restore code + state from the snapshot, stay on 2.0.3/seq 7, and report the exact error — do not hand-edit state to match.
+End-to-end check: ask the owner to send one real message from the dashboard, and watch it go `1_pending` → `2_processing` → `3_responded` exactly once, with no duplicate result. When upgrading another Muse to 2.1.0: use the prompt `docs/prompts/nang-cap-2.0.5-len-2.1.0.md` (short, asking that Muse to take the helper code for use first; only edit its own code if it keeps a separate build). On failure, stop, restore code + state from the snapshot, stay on 2.0.5/seq 9, and report the exact error — do not hand-edit state to match.
 
 ## 9. Release tag — get version & seq from the tag
 
 Convention (owner's decision): version & seq come directly from the **latest release tag** (`git describe --tags --abbrev=0` / the Releases page on GitHub), in the form `v<semver>` with `patch_seq` in the tag/release notes or `v<semver>-seq.<N>`. **Do not guess, and do not increase them for a local fix.**
 
-Release 2.0.4 uses `v2.0.4-seq.8`:
+Release 2.1.0 uses `v2.1.0-seq.10`:
 
 ```bash
-git tag -a v2.0.4-seq.8 -m "Relay 2.0.4 / patch_seq 8: video_mode frames|ingredients (default ingredients) + invalid_params error detail"
-git push origin v2.0.4-seq.8
+git tag -a v2.1.0-seq.10 -m "Relay 2.1.0 / patch_seq 10: video_mode frames|ingredients (default ingredients) + invalid_params error detail"
+git push origin v2.1.0-seq.10
 ```
 
-After pushing, check: `git describe --tags --abbrev=0` must return `v2.0.4-seq.8`, and `relay.py version` must still return `2.0.4 / patch_seq 8`. Record the tag in `CHANGELOG.md` (section 2.0.4) and `config/state.json` (`updated_at` in +07 time).
+After pushing, check: `git describe --tags --abbrev=0` must return `v2.1.0-seq.10`, and `relay.py version` must still return `2.1.0 / patch_seq 10`. Record the tag in `CHANGELOG.md` (section 2.1.0) and `config/state.json` (`updated_at` in +07 time).
 
 ## 10. Version / seq policy
 
-- **Local fixes do not bump the version.** This tree stays on 2.0.4/seq 8 until the next signed patch.
-- **Seq 8 is fully used** for the local 2.0.4 release by the owner's direct order (09/12, superseding the old rule of keeping seq 8 for Gemini). **The next signed patch from Gemini must use `version_seq ≥ 9`.**
+- **Local fixes do not bump the version.** This tree stays on 2.1.0/seq 10 until the next signed patch.
+- **Seq 8 is fully used** for the local 2.1.0 release by the owner's direct order (09/12, superseding the old rule of keeping seq 10 for Gemini). **The next signed patch from Gemini must use `version_seq ≥ 11`.**
 - Signed Ed25519 patches: the envelope is verified with `relay_patch.py` against the owner's public key before applying; a bad signature, reused nonce, expired envelope, or wrong direction is rejected, with no state change. Never apply a patch by hand — only when the owner allows it.
-- **2.0.5 is only a plan** (`docs/plans/2.0.5-submit-khong-claim-nhac-viec.md`, no code yet): submit a reminder without a claim (`notify`), with the first 2 kinds `decision_blocking_slot` + `error_report`. Gemini must build the server endpoint first; coordinate seq 9 with Gemini before coding the client, to avoid a seq clash.
 
 ## 11. Daily operation & retention
 
@@ -217,3 +216,4 @@ After pushing, check: `git describe --tags --abbrev=0` must return `v2.0.4-seq.8
 - Gateway files are bound by claim: an upload is bound to that message's message_id + claim_id; submitting the same `gw://` path for a different message fails with `file_binding_mismatch`. To reuse an image for a duplicate message: upload the same local file again with the new message_id + claim_id (upload dedup by sha256 returns the same `gw://` path but bound to the new claim).
 - Never commit a token, private key, or credential. Docs and sample configs use placeholders only, never a real UUID or key.
 - Never submit on behalf of the worker, and never claim / recover a message on behalf of the worker. When anything is unclear, stop and ask the owner; do not invent it.
+- **Waiting on Gemini server side:** multi-submit progress, proactive submit without claim_id, `X-Muse-Id` header — not in 2.1.0; gateway unchanged still works.
