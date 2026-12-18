@@ -1361,5 +1361,70 @@ def self_test():
             shutil.rmtree(tmp, ignore_errors=True)
     except Exception as e:
         results["kill-clean"] = {"ok": False, "detail": str(e)}
+
+    # 27. watcher command (2.1.0): census counts messages per folder +
+    # inbox-held, runners per inferred state, workers grouped by
+    # worker_chat_id; answered in code via build_command_payload.
+    try:
+        import uuid
+        g = _shared_globals()
+        saved = {k: g[k] for k in ("INBOX_DIR", "WORK_DIR", "PROCESSING_HELD_DIR",
+                                   "HELD_DIR", "RUNNER_SESSION_FILE",
+                                   "HEARTBEAT_FILE", "TURN_COUNT_FILE")}
+        tmp = Path(tempfile.mkdtemp())
+        _set_inbox_dir(tmp / "inbox")
+        g["WORK_DIR"] = tmp / "work"
+        g["PROCESSING_HELD_DIR"] = tmp / "processing" / "held"
+        g["HELD_DIR"] = tmp / "inbox-held"
+        g["RUNNER_SESSION_FILE"] = tmp / "work" / "runner-session.txt"
+        g["HEARTBEAT_FILE"] = tmp / "work" / "worker-alive.txt"
+        g["TURN_COUNT_FILE"] = tmp / "work" / "turn-count.txt"
+        try:
+            os.environ["RELAY_NO_AUTO_HEARTBEAT"] = "1"
+            def mk(folder, n):
+                d = g["INBOX_DIR"] / folder
+                d.mkdir(parents=True, exist_ok=True)
+                for _ in range(n):
+                    (d / f"{uuid.uuid4()}.json").write_text("{}", encoding="utf-8")
+            mk(FOLDER_EXCEPTION, 1); mk(FOLDER_PENDING, 2)
+            mk(FOLDER_PROCESSING, 1); mk(FOLDER_RESPONDED, 3)
+            g["HELD_DIR"].mkdir(parents=True)
+            (g["HELD_DIR"] / f"{uuid.uuid4()}.json").write_text("{}", encoding="utf-8")
+            g["PROCESSING_HELD_DIR"].mkdir(parents=True)
+            (g["PROCESSING_HELD_DIR"] / f"{uuid.uuid4()}.json").write_text("{}", encoding="utf-8")
+            r_idle = str(uuid.uuid4()); create_runner(r_idle, worker_chat_id="w1")
+            set_runner_state(r_idle, state="idle")
+            r_done = str(uuid.uuid4()); create_runner(r_done, worker_chat_id="w1")
+            set_runner_state(r_done, state="done")
+            r_proc = str(uuid.uuid4()); create_runner(r_proc, worker_chat_id="w2")
+            set_runner_state(r_proc, state="processing", processing=["m1"])
+            msg = {"id": str(uuid.uuid4()), "claim_id": str(uuid.uuid4()),
+                   "action": "command", "recipient": RECIPIENT,
+                   "params": {"command": "watcher", "prompt": "/watcher"}}
+            payload, err = build_command_payload(msg)
+            data = json.loads(payload["output"]["text"]) if payload else {}
+            m, r, w = data.get("messages", {}), data.get("runners", {}), data.get("workers", {})
+            ok_msg = (err is None and m.get("total") == 8
+                      and m["by_state"]["1_pending"] == 2
+                      and m["by_state"]["3_responded"] == 3
+                      and m["by_state"]["inbox_held"] == 1
+                      and m.get("processing_held_payloads") == 1)
+            ok_run = (r.get("total") == 3 and r["by_state"]["idle"] == 1
+                      and r["by_state"]["processing"] == 1
+                      and r["by_state"]["done"] == 1)
+            # w1 has idle+done -> idle; w2 processing -> 2 workers.
+            ok_wrk = (w.get("total") == 2 and w["by_state"]["idle"] == 1
+                      and w["by_state"]["processing"] == 1)
+            bad = dict(msg, params={"command": "watcher", "prompt": "/stop"})
+            ok_bad = build_command_payload(bad)[0] is None
+            ok = ok_msg and ok_run and ok_wrk and ok_bad
+            results["watcher-command"] = {"ok": ok, "detail":
+                f"msg={ok_msg} runners={ok_run} workers={ok_wrk} bad-prompt={ok_bad}"}
+        finally:
+            os.environ.pop("RELAY_NO_AUTO_HEARTBEAT", None)
+            g.update(saved)
+            shutil.rmtree(tmp, ignore_errors=True)
+    except Exception as e:
+        results["watcher-command"] = {"ok": False, "detail": str(e)}
     return results, all(v["ok"] for v in results.values())
 

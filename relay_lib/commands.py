@@ -80,7 +80,7 @@ def validate_params(message):
     return None
 
 def build_command_payload(message, dry_run=False):
-    from relay_lib.supervisor import build_version_text, compute_usage  # lazy: avoid import cycle
+    from relay_lib.supervisor import build_version_text, compute_usage, watcher_stats  # lazy: avoid import cycle
     msg_id = message.get("id")
     claim_id = message.get("claim_id")
     err = validate_params(message)
@@ -93,6 +93,8 @@ def build_command_payload(message, dry_run=False):
         text = json.dumps(notes, ensure_ascii=False)
     elif command == "version":
         text = build_version_text()
+    elif command == "watcher":
+        text = json.dumps(watcher_stats(), ensure_ascii=False)
     elif command == "stop":
         return handle_stop_command(message, dry_run=dry_run)
     elif command == "new":

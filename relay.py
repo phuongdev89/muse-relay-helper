@@ -13,7 +13,7 @@ HTTP (claim/submit/upload/download, version headers, reclaim):
 relay_lib/http.py.  WebSocket bell-only listener: relay_lib/ws.py.
 Supervisor / usage / version: relay_lib/supervisor.py.
 Owner commands (stop/new, validate, fail-safety): relay_lib/commands.py.
-Self-test (29 cases, no network/token): relay_lib/selftest.py.
+Self-test (30 cases, no network/token): relay_lib/selftest.py.
 CLI (argparse + dispatch, this file only re-exports it): relay_lib/cli.py.
 
 Commands (run `python3 relay.py <cmd> --help` for flags):
@@ -28,7 +28,8 @@ Commands (run `python3 relay.py <cmd> --help` for flags):
     patch_available -> HTTP claim); 401 / close 4001 stops.
   version / usage — local version JSON / subscription usage (no network
     for version; usage runs `subscription-status status`).
-  stop / new — owner commands: stop in-flight jobs / rotate the runner.
+  stop / new / watcher — owner commands: stop in-flight jobs / rotate
+    the runner / read-only census (messages, runners, workers by state).
   drain-order / collect / recover / recover-scan / retire-idle-phantoms /
     retire-busy-phantoms / production-update / runner-status / heartbeat /
     report-progress / prune-retention / locate / wake-decision /
@@ -38,6 +39,7 @@ Commands (run `python3 relay.py <cmd> --help` for flags):
   supervisor-check — JSON health report for the 5-minute supervisor cron.
   kill [--runner-id <uuid>] [--dry-run] [--force] — stop worker/runner
     processes from the registry (cmdline-verified pids only).
+  watcher — same census JSON as the owner command (read-only).
   clean [--yes] — dry-run by default; --yes deletes retention-expired
     responded/failed, dead runners, stale tmp. Never inbox-held/.
   fail-safety — metadata-only failed submit, never reads flagged content.

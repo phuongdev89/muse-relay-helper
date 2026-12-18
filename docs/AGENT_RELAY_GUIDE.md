@@ -120,7 +120,7 @@ booting → processing → idle (stay-on) → done (→ sleeping)
 - **Submit.** Save the payload to `processing/held/` **before** submitting, so a lost ACK retries that exact payload. One re-claim on `409 claim_expired`, then submit again; `409 result_already_exists` = already delivered, do nothing more.
 - **Stay-on / worker rotation.** After one batch, run `bash ~/workspace/agent-relay/work/wait-for-work.sh 600` (scans the inbox every 5s, touches `work/worker-alive.txt` each round; if there is a new message, handle the new batch and then wait one more 600s round; if idle, print one summary line and exit). Rotate the worker after 50 submits (`work/turn-count.txt`); do not abandon a batch in progress, rotate only between batches. **Do not re-submit a message already submitted successfully.**
 - **Burst merging (rev.3).** Only plain chat messages in the same thread merge into one shared reply — the NEWEST message gets the full reply, each older message gets only one RANDOM emoji from `{✅ 👍 👌 🙏 ✨ 😊}`. Chat messages that create resources, and image / video / command messages, are handled + submitted SEPARATELY with the correct message_id + claim_id, with output carrying that message's own resource. Different threads / actions do NOT merge. Waking with an empty inbox exits silently.
-- **Owner commands (`stop` / `new`).** Handled in code (`handle-command`); the worker does not answer them itself. The server does not accept status `stopped` (400), so a stopped message is submitted as `failed/stopped_by_owner_stop`.
+- **Owner commands (`stop` / `new` / `watcher`).** Handled in code (`handle-command`); the worker does not answer them itself. `watcher` (2.1.0) is read-only: it replies with a JSON census — messages total + per state folder (+ `inbox_held`), runners total + per inferred state, workers (distinct `worker_chat_id`) total + per state; `relay.py watcher` prints the same JSON. The server does not accept status `stopped` (400), so a stopped message is submitted as `failed/stopped_by_owner_stop`.
 
 ## 7. Hooks + cron
 
@@ -151,7 +151,7 @@ All 3 retire the runner to `done` so the orphaned loop exits on the next tick.
 
 ```bash
 python3 relay.py version     # must return 2.0.4 / patch_seq 8
-python3 relay.py self-test   # 29/29, no network needed
+python3 relay.py self-test   # 30/30, no network needed
 python3 tests/test-pipeline-v2.py             # 11 acceptance tests, fake gateway
 python3 tests/test-wait-heartbeat-20261205.py # 11 tests, uses the real work/wait-for-work.sh
 ```
@@ -185,6 +185,7 @@ After pushing, check: `git describe --tags --abbrev=0` must return `v2.0.4-seq.8
 - Check the supervisor heartbeat (`work/supervisor-heartbeat.json`): WS fresh, all 5 hooks fresh, no pending/processing, no stuck runner. `0_exception/` must be empty; `inbox-held/` holds fail-safety payloads awaiting manual review.
 - `prune-retention`: deletes files over 7 days old in `3_responded/` / `4_failed/` and dead runner files over 24h (only when their messages have left `2_processing/`). Never touch `0_exception/`, `1_pending/`, or `2_processing/`.
 - `kill [--runner-id <uuid>] [--dry-run] [--force]` (2.1.0): SIGTERM (SIGKILL with `--force`) the heartbeat + stay-on wait processes recorded in the runner registry, then mark the runner done. Only pids whose `/proc/<pid>/cmdline` verifies as that runner's relay process are signalled; unverified/recycled pids are skipped, never killed.
+- `watcher` (2.1.0): read-only JSON census of messages/runners/workers by state (same payload as the owner command `watcher`).
 - `clean [--yes]` (2.1.0): dry-run by default; `--yes` deletes retention-expired `3_responded/`/`4_failed/`, dead runner files, stale `*.tmp` leftovers and retires orphan runners. NEVER touches `inbox-held/`, `processing/held/`, `0_exception/`, `1_pending/` or `2_processing/`.
 - Held payloads: re-submit verbatim only when under 30 minutes old; 30 minutes to 24h leave alone; over 24h delete (per the supervisor rule, section 7).
 - A pinned voice message `<pinned-message-id>` is pinned by the owner's explicit decision (voice, 05/12): **do not auto-recover / submit / upload** this message.

@@ -107,6 +107,7 @@ def main():
     sub.add_parser("wake-decision")
     sub.add_parser("stuck-scan")
     sub.add_parser("watcher-tick")
+    sub.add_parser("watcher")
     uf = sub.add_parser("upload-file")
     uf.add_argument("--file", required=True)
     uf.add_argument("--message-id", required=True)
@@ -276,6 +277,9 @@ def main():
         return 0
     if a.cmd == "watcher-tick":
         print(json.dumps(watcher_tick(), ensure_ascii=False))
+        return 0
+    if a.cmd == "watcher":
+        print(json.dumps(watcher_stats(), ensure_ascii=False))
         return 0
     if a.cmd == "handle-command":
         inbox_file = Path(a.inbox_file)

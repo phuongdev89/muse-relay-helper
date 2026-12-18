@@ -184,7 +184,7 @@ FEATURES = {"usage": True, "version": True, "patch_ed25519": True,
             "websocket": True, "long_poll": True, "gateway_files": True,
             "pipeline_v2": True}
 SIDECAR_KEYS = ("message_id", "claim_id", "action", "claim_expires_at")
-COMMANDS = ("usage", "version", "stop", "new")
+COMMANDS = ("usage", "version", "stop", "new", "watcher")
 # The server only accepts status "done"|"failed" for submit_result
 # (probed 2026-12-03: status "stopped" -> 400 "status must be 'done' or
 # 'failed'"). A stopped job is therefore submitted as "failed" with

@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 from relay_lib.config import *  # noqa: F401,F403
 from relay_lib.config import _DOTENV, _env, _env_int, _env_int_list, _env_list, _load_dotenv, _parse_dotenv_file, _read_state_value, _state_file_path, _worker_chat_id, _main_chat_id  # noqa: F401
 from relay_lib import config as _cfg  # noqa: F401
-__all__ = ['compute_usage', 'build_version_text', '_hook_log_age_s', 'supervisor_check']
+__all__ = ['compute_usage', 'build_version_text', '_hook_log_age_s', 'supervisor_check', 'watcher_stats']
 
 def compute_usage():
     TIMEZONE = _cfg.TIMEZONE  # refresh from config at call time
@@ -182,7 +182,7 @@ def supervisor_check():
             if msg.get("action") != "command":
                 continue
             cmd = (msg.get("params") or {}).get("command")
-            if cmd not in ("stop", "new"):
+            if cmd not in ("stop", "new", "watcher"):
                 continue
             age = round(now.timestamp() - (inbox_dir / FOLDER_PENDING / f"{mid}.json").stat().st_mtime, 1)
             commands_pending.append({"id": mid, "command": cmd, "age_s": age})
@@ -231,3 +231,62 @@ def supervisor_check():
             "retention": retention,
             "issues": issues}
 
+
+
+def watcher_stats():
+    """Read-only relay census for the owner command "watcher" (2.1.0)
+    and the `relay.py watcher` CLI. Counts are read from disk/registry
+    at call time, never estimated:
+      - messages: total + per state folder (0_exception/1_pending/
+        2_processing/3_responded/4_failed) + inbox_held (payloads moved
+        out of the folders into inbox-held/, counted in the total);
+        processing_held_payloads (submit copies in processing/held/)
+        are reported separately and NOT added to the total, since the
+        message itself still lives in a state folder.
+      - runners: total + per inferred state from list_runners()
+        (booting/idle/processing/stuck/gone/done), plus sleeping.
+      - workers: a worker is a distinct worker_chat_id in the runner
+        registry; its state is the most active inferred state among
+        its runners (processing > booting > idle > stuck > gone >
+        done). Runners without a worker_chat_id group under "unknown".
+    """
+    from relay_lib.runner import list_runners  # lazy: avoid import cycle
+    from relay_lib.inbox import _ids_in_folder
+    HELD_DIR = _cfg.HELD_DIR
+    PROCESSING_HELD_DIR = _cfg.PROCESSING_HELD_DIR
+    STATE_FOLDERS = _cfg.STATE_FOLDERS
+    TIMEZONE = _cfg.TIMEZONE
+    def _held_count(d):
+        if not d.is_dir():
+            return 0
+        return sum(1 for f in d.glob("*.json")
+                   if not f.name.endswith(".meta.json"))
+    by_folder = {folder: len(_ids_in_folder(folder))
+                 for folder in STATE_FOLDERS}
+    inbox_held = _held_count(HELD_DIR)
+    messages = {"total": sum(by_folder.values()) + inbox_held,
+                "by_state": {**by_folder, "inbox_held": inbox_held},
+                "processing_held_payloads": _held_count(PROCESSING_HELD_DIR)}
+    states = ("booting", "idle", "processing", "stuck", "gone", "done")
+    info = list_runners()
+    runner_by = {s: 0 for s in states}
+    workers = {}
+    for rec in info["runners"]:
+        inferred = rec.get("inferred") or "unknown"
+        runner_by[inferred] = runner_by.get(inferred, 0) + 1
+        wid = rec.get("worker_chat_id") or "unknown"
+        cur = workers.get(wid)
+        rank = {s: i for i, s in enumerate(
+            ("processing", "booting", "idle", "stuck", "gone", "done"))}
+        if cur is None or rank.get(inferred, 99) < rank.get(cur, 99):
+            workers[wid] = inferred
+    worker_by = {s: 0 for s in states}
+    for st in workers.values():
+        worker_by[st] = worker_by.get(st, 0) + 1
+    return {"command": "watcher",
+            "checked_at": datetime.now(ZoneInfo(TIMEZONE)).isoformat(),
+            "messages": messages,
+            "runners": {"total": len(info["runners"]),
+                        "by_state": runner_by,
+                        "sleeping": info["sleeping"]},
+            "workers": {"total": len(workers), "by_state": worker_by}}
