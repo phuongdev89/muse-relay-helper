@@ -237,14 +237,15 @@ def watcher_stats():
     """Read-only relay census for the owner command "watcher" (2.1.0)
     and the `relay.py watcher` CLI. Counts are read from disk/registry
     at call time, never estimated:
+    Output has exactly 3 top-level attributes (owner format
+    2026-12-18): messages, runners, workers. Each holds `total`
+    plus one direct attribute per state (no nested by_state, no
+    command/checked_at/sleeping extras):
       - messages: total + per state folder (0_exception/1_pending/
         2_processing/3_responded/4_failed) + inbox_held (payloads moved
-        out of the folders into inbox-held/, counted in the total);
-        processing_held_payloads (submit copies in processing/held/)
-        are reported separately and NOT added to the total, since the
-        message itself still lives in a state folder.
+        out of the folders into inbox-held/, counted in the total).
       - runners: total + per inferred state from list_runners()
-        (booting/idle/processing/stuck/gone/done), plus sleeping.
+        (booting/idle/processing/stuck/gone/done).
       - workers: a worker is a distinct worker_chat_id in the runner
         registry; its state is the most active inferred state among
         its runners (processing > booting > idle > stuck > gone >
@@ -253,9 +254,7 @@ def watcher_stats():
     from relay_lib.runner import list_runners  # lazy: avoid import cycle
     from relay_lib.inbox import _ids_in_folder
     HELD_DIR = _cfg.HELD_DIR
-    PROCESSING_HELD_DIR = _cfg.PROCESSING_HELD_DIR
     STATE_FOLDERS = _cfg.STATE_FOLDERS
-    TIMEZONE = _cfg.TIMEZONE
     def _held_count(d):
         if not d.is_dir():
             return 0
@@ -265,8 +264,7 @@ def watcher_stats():
                  for folder in STATE_FOLDERS}
     inbox_held = _held_count(HELD_DIR)
     messages = {"total": sum(by_folder.values()) + inbox_held,
-                "by_state": {**by_folder, "inbox_held": inbox_held},
-                "processing_held_payloads": _held_count(PROCESSING_HELD_DIR)}
+                **by_folder, "inbox_held": inbox_held}
     states = ("booting", "idle", "processing", "stuck", "gone", "done")
     info = list_runners()
     runner_by = {s: 0 for s in states}
@@ -283,10 +281,6 @@ def watcher_stats():
     worker_by = {s: 0 for s in states}
     for st in workers.values():
         worker_by[st] = worker_by.get(st, 0) + 1
-    return {"command": "watcher",
-            "checked_at": datetime.now(ZoneInfo(TIMEZONE)).isoformat(),
-            "messages": messages,
-            "runners": {"total": len(info["runners"]),
-                        "by_state": runner_by,
-                        "sleeping": info["sleeping"]},
-            "workers": {"total": len(workers), "by_state": worker_by}}
+    return {"messages": messages,
+            "runners": {"total": len(info["runners"]), **runner_by},
+            "workers": {"total": len(workers), **worker_by}}

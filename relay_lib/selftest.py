@@ -1404,17 +1404,18 @@ def self_test():
             payload, err = build_command_payload(msg)
             data = json.loads(payload["output"]["text"]) if payload else {}
             m, r, w = data.get("messages", {}), data.get("runners", {}), data.get("workers", {})
-            ok_msg = (err is None and m.get("total") == 8
-                      and m["by_state"]["1_pending"] == 2
-                      and m["by_state"]["3_responded"] == 3
-                      and m["by_state"]["inbox_held"] == 1
-                      and m.get("processing_held_payloads") == 1)
-            ok_run = (r.get("total") == 3 and r["by_state"]["idle"] == 1
-                      and r["by_state"]["processing"] == 1
-                      and r["by_state"]["done"] == 1)
+            ok_msg = (err is None and set(data) == {"messages", "runners", "workers"}
+                      and m.get("total") == 8
+                      and m.get("1_pending") == 2
+                      and m.get("3_responded") == 3
+                      and m.get("inbox_held") == 1
+                      and "by_state" not in m)
+            ok_run = (r.get("total") == 3 and r.get("idle") == 1
+                      and r.get("processing") == 1
+                      and r.get("done") == 1 and "by_state" not in r)
             # w1 has idle+done -> idle; w2 processing -> 2 workers.
-            ok_wrk = (w.get("total") == 2 and w["by_state"]["idle"] == 1
-                      and w["by_state"]["processing"] == 1)
+            ok_wrk = (w.get("total") == 2 and w.get("idle") == 1
+                      and w.get("processing") == 1 and "by_state" not in w)
             bad = dict(msg, params={"command": "watcher", "prompt": "/stop"})
             ok_bad = build_command_payload(bad)[0] is None
             ok = ok_msg and ok_run and ok_wrk and ok_bad
