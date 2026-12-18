@@ -13,7 +13,7 @@ HTTP (claim/submit/upload/download, version headers, reclaim):
 relay_lib/http.py.  WebSocket bell-only listener: relay_lib/ws.py.
 Supervisor / usage / version: relay_lib/supervisor.py.
 Owner commands (stop/new, validate, fail-safety): relay_lib/commands.py.
-Self-test (28 cases, no network/token): relay_lib/selftest.py.
+Self-test (29 cases, no network/token): relay_lib/selftest.py.
 CLI (argparse + dispatch, this file only re-exports it): relay_lib/cli.py.
 
 Commands (run `python3 relay.py <cmd> --help` for flags):
@@ -36,6 +36,10 @@ Commands (run `python3 relay.py <cmd> --help` for flags):
   handle-command — handle a claimed action="command" message in code
     (--dry-run previews the submit payload, no side effects).
   supervisor-check — JSON health report for the 5-minute supervisor cron.
+  kill [--runner-id <uuid>] [--dry-run] [--force] — stop worker/runner
+    processes from the registry (cmdline-verified pids only).
+  clean [--yes] — dry-run by default; --yes deletes retention-expired
+    responded/failed, dead runners, stale tmp. Never inbox-held/.
   fail-safety — metadata-only failed submit, never reads flagged content.
   self-test — local acceptance suite; exit 0 only when all pass.
 

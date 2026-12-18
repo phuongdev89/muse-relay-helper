@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 from relay_lib.config import *  # noqa: F401,F403
 from relay_lib.config import _DOTENV, _env, _env_int, _env_int_list, _env_list, _load_dotenv, _parse_dotenv_file, _read_state_value, _state_file_path, _worker_chat_id, _main_chat_id  # noqa: F401
 from relay_lib import config as _cfg  # noqa: F401
-__all__ = ['_set_inbox_dir', 'collect_batch', '_init_production_record', 'production_update', 'production_reuse_decision', 'hold_files', 'cleanup_after_submit', 'save_held_payload', '_runner_dir', '_runner_file', '_runner_lock', 'read_runner', '_update_runner', 'create_runner', 'set_runner_state', 'touch_runner_heartbeat', 'delete_runner', '_heartbeat_age_s', '_is_wedged_rec', 'is_runner_wedged', '_runner_last_progress_s', '_worker_alive_age_s', '_current_runner_uuid', '_wait_for_work_running', '_is_idle_phantom_rec', 'is_runner_idle_phantom', '_production_update_age_s', '_is_busy_phantom_rec', 'is_runner_busy_phantom', '_is_alive_rec', 'is_runner_alive', 'live_runners', 'list_runners', 'note_submit_done', 'heartbeat_loop', '_retire_phantom_runner', '_retire_wedged_runner', '_retire_busy_phantom_runner', 'recover_message', 'recover_scan', 'retire_idle_phantoms', 'retire_busy_phantoms', 'retire_orphan_runners', 'report_progress', 'prune_retention', '_read_wake_stamp', 'wake_decision', 'stuck_scan', 'watcher_tick']
+__all__ = ['_set_inbox_dir', 'collect_batch', '_init_production_record', 'production_update', 'production_reuse_decision', 'hold_files', 'cleanup_after_submit', 'save_held_payload', '_runner_dir', '_runner_file', '_runner_lock', 'read_runner', '_update_runner', 'create_runner', 'set_runner_state', 'touch_runner_heartbeat', 'delete_runner', '_heartbeat_age_s', '_is_wedged_rec', 'is_runner_wedged', '_runner_last_progress_s', '_worker_alive_age_s', '_current_runner_uuid', '_wait_for_work_running', '_is_idle_phantom_rec', 'is_runner_idle_phantom', '_production_update_age_s', '_is_busy_phantom_rec', 'is_runner_busy_phantom', '_is_alive_rec', 'is_runner_alive', 'live_runners', 'list_runners', 'note_submit_done', 'heartbeat_loop', '_retire_phantom_runner', '_retire_wedged_runner', '_retire_busy_phantom_runner', 'recover_message', 'recover_scan', 'retire_idle_phantoms', 'retire_busy_phantoms', 'retire_orphan_runners', 'report_progress', 'prune_retention', '_read_wake_stamp', 'wake_decision', 'stuck_scan', 'watcher_tick', 'kill_workers', 'clean_relay']
 
 def _set_inbox_dir(path):
     """Point the inbox at a different dir (self-test / tests tmp dirs).
@@ -1204,3 +1204,175 @@ def watcher_tick():
     out["reported"] = reported
     return out
 
+
+# --- 2.1.0: kill / clean (owner request 2026-12-18) -------------------
+# kill: stop worker/runner processes recorded in the runner registry.
+# clean: dry-run by default; --yes deletes only retention-expired
+# responded/failed files, dead runner files and stale tmp files, and
+# retires orphan runners. NEVER touches inbox-held/, processing/held/,
+# 0_exception/, 1_pending/ or 2_processing/ payloads.
+
+def _pid_cmdline(pid):
+    try:
+        raw = Path(f"/proc/{int(pid)}/cmdline").read_bytes()
+    except Exception:
+        return None
+    return [p.decode("utf-8", "replace") for p in raw.split(b"\0") if p]
+
+def _verified_relay_pid(pid, kind, runner_uuid):
+    """True only when /proc/<pid>/cmdline proves this pid is the relay
+    process the registry claims it is — a recycled pid belonging to an
+    unrelated process is never signalled."""
+    if not pid or int(pid) <= 1 or int(pid) == os.getpid():
+        return False
+    argv = _pid_cmdline(pid)
+    if not argv:
+        return False
+    joined = " ".join(argv)
+    if kind == "heartbeat":
+        return "relay.py" in joined and "heartbeat" in joined \
+            and str(runner_uuid) in joined
+    if kind == "stay-on":
+        return "wait-for-work.sh" in joined
+    return False
+
+def kill_workers(runner_id=None, dry_run=False, force=False):
+    """SIGTERM (SIGKILL with force) the heartbeat loop and stay-on wait
+    loop of one runner (--runner-id) or every registered runner, then
+    mark the runner done so nothing respawns it. Only pids whose
+    /proc cmdline verifies as that runner's relay process are
+    signalled; unverified/dead pids are reported, never killed."""
+    sig = 9 if force else 15
+    targets = []
+    d = _runner_dir()
+    if runner_id:
+        rec = read_runner(runner_id)
+        recs = [rec] if rec else []
+        if rec is None:
+            return {"ok": False, "error": "runner not found",
+                    "runner": runner_id, "dry_run": dry_run}
+    elif d.is_dir():
+        recs = []
+        for f in sorted(d.glob("*.json")):
+            try:
+                recs.append(json.loads(f.read_text(encoding="utf-8")))
+            except Exception:
+                continue
+    else:
+        recs = []
+    for rec in recs:
+        uuid_ = rec.get("uuid")
+        entry = {"runner": uuid_, "state": rec.get("state"),
+                 "signalled": [], "skipped": []}
+        for kind, field in (("heartbeat", "heartbeat_pid"),
+                            ("stay-on", "stay_on_pid")):
+            pid = rec.get(field)
+            if not pid:
+                continue
+            if not _verified_relay_pid(pid, kind, uuid_):
+                entry["skipped"].append({"kind": kind, "pid": pid,
+                                         "reason": "unverified-or-dead"})
+                continue
+            if dry_run:
+                entry["signalled"].append({"kind": kind, "pid": pid,
+                                           "signal": sig, "would_kill": True})
+                continue
+            try:
+                os.kill(int(pid), sig)
+                entry["signalled"].append({"kind": kind, "pid": pid,
+                                           "signal": sig})
+            except Exception as e:
+                entry["skipped"].append({"kind": kind, "pid": pid,
+                                         "reason": str(e)})
+        if not dry_run and rec.get("state") != "done":
+            _retire_phantom_runner(uuid_)
+            entry["marked_done"] = True
+        targets.append(entry)
+    return {"ok": True, "dry_run": dry_run, "force": force,
+            "runners": targets,
+            "signalled_count": sum(len(t["signalled"]) for t in targets)}
+
+def clean_relay(dry_run=True):
+    """Clean dead/orphan runners and expired inbox files. Dry-run by
+    default: reports what WOULD go; pass dry_run=False (CLI --yes) to
+    delete. Scope is deliberately narrow:
+      - 3_responded/ + 4_failed/ payloads older than RETENTION_DAYS
+      - runner files heartbeat-stale past RUNNER_PRUNE_HOURS whose
+        messages left 2_processing/
+      - orphan runners (retire_orphan_runners: state -> done)
+      - stale *.tmp atomic-write leftovers (>1h) in inbox folders
+    NEVER touches inbox-held/, processing/held/, 0_exception/,
+    1_pending/ or 2_processing/ payloads — undecided/held work is the
+    owner's call, not the cleaner's."""
+    FOLDER_FAILED = _cfg.FOLDER_FAILED
+    FOLDER_PROCESSING = _cfg.FOLDER_PROCESSING
+    FOLDER_RESPONDED = _cfg.FOLDER_RESPONDED
+    INBOX_DIR = _cfg.INBOX_DIR
+    RETENTION_DAYS = _cfg.RETENTION_DAYS
+    RUNNER_PRUNE_HOURS = _cfg.RUNNER_PRUNE_HOURS
+    STATE_FOLDERS = _cfg.STATE_FOLDERS
+    from relay_lib.inbox import _ids_in_folder, read_meta
+    now = time.time()
+    expired, dead_runners, stale_tmp = [], [], []
+    for folder in (FOLDER_RESPONDED, FOLDER_FAILED):
+        d = INBOX_DIR / folder
+        if not d.is_dir():
+            continue
+        for f in sorted(d.glob("*.json")):
+            if f.name.endswith(".meta.json"):
+                continue
+            age = now - f.stat().st_mtime
+            if age > RETENTION_DAYS * 86400:
+                expired.append({"folder": folder,
+                                "message_id": f.name[:-len(".json")],
+                                "age_days": round(age / 86400, 1)})
+    busy = {(read_meta(mid) or {}).get("last_runner")
+            for mid in _ids_in_folder(FOLDER_PROCESSING)}
+    d = _runner_dir()
+    if d.is_dir():
+        for f in sorted(d.glob("*.json")):
+            try:
+                rec = json.loads(f.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            age = _heartbeat_age_s(rec)
+            if age is None or age <= RUNNER_PRUNE_HOURS * 3600:
+                continue
+            if rec.get("uuid") in busy:
+                continue
+            dead_runners.append({"runner": rec.get("uuid"),
+                                 "heartbeat_age_h": round(age / 3600, 1)})
+    for folder in STATE_FOLDERS:
+        d = INBOX_DIR / folder
+        if not d.is_dir():
+            continue
+        for f in sorted(d.glob("*.tmp")):
+            if now - f.stat().st_mtime > 3600:
+                stale_tmp.append(str(f.relative_to(INBOX_DIR)))
+    orphans = retire_orphan_runners(dry_run=dry_run)
+    if not dry_run:
+        for item in expired:
+            for suffix in (".json", ".meta.json"):
+                try:
+                    (INBOX_DIR / item["folder"]
+                     / f"{item['message_id']}{suffix}").unlink()
+                except FileNotFoundError:
+                    pass
+        for item in dead_runners:
+            delete_runner(item["runner"])
+        for rel in stale_tmp:
+            try:
+                (INBOX_DIR / rel).unlink()
+            except FileNotFoundError:
+                pass
+    return {"ok": True, "dry_run": dry_run,
+            "expired_messages": expired,
+            "dead_runners": dead_runners,
+            "orphan_runners": orphans,
+            "stale_tmp": stale_tmp,
+            "counts": {"expired_messages": len(expired),
+                       "dead_runners": len(dead_runners),
+                       "orphan_runners": len(orphans),
+                       "stale_tmp": len(stale_tmp)},
+            "untouched": ["inbox-held/", "processing/held/",
+                          "0_exception/", "1_pending/", "2_processing/"]}

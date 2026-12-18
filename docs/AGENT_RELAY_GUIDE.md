@@ -2,7 +2,7 @@
 
 > Protocol version: **2.0.4 / patch_seq 8 / version_seq 8**.
 > `relay.py` SHA-256: `4d04a000b8ee948249211cebfa50693b7580c3b832cdee52a75e1a578322443b`.
-> Self-test: **28/28**. Repo: `git@github.com:phuongdev89/muse-relay-helper.git`
+> Self-test: **29/29**. Repo: `git@github.com:phuongdev89/muse-relay-helper.git`
 > (branch `main`). Only gateway: `muse-relay.lephuong.org`
 > (Gemini runs the server side). This document is the detailed
 > deployment guide for this helper; the short guide sent to a new Muse
@@ -151,7 +151,7 @@ All 3 retire the runner to `done` so the orphaned loop exits on the next tick.
 
 ```bash
 python3 relay.py version     # must return 2.0.4 / patch_seq 8
-python3 relay.py self-test   # 28/28, no network needed
+python3 relay.py self-test   # 29/29, no network needed
 python3 tests/test-pipeline-v2.py             # 11 acceptance tests, fake gateway
 python3 tests/test-wait-heartbeat-20261205.py # 11 tests, uses the real work/wait-for-work.sh
 ```
@@ -184,6 +184,8 @@ After pushing, check: `git describe --tags --abbrev=0` must return `v2.0.4-seq.8
 
 - Check the supervisor heartbeat (`work/supervisor-heartbeat.json`): WS fresh, all 5 hooks fresh, no pending/processing, no stuck runner. `0_exception/` must be empty; `inbox-held/` holds fail-safety payloads awaiting manual review.
 - `prune-retention`: deletes files over 7 days old in `3_responded/` / `4_failed/` and dead runner files over 24h (only when their messages have left `2_processing/`). Never touch `0_exception/`, `1_pending/`, or `2_processing/`.
+- `kill [--runner-id <uuid>] [--dry-run] [--force]` (2.1.0): SIGTERM (SIGKILL with `--force`) the heartbeat + stay-on wait processes recorded in the runner registry, then mark the runner done. Only pids whose `/proc/<pid>/cmdline` verifies as that runner's relay process are signalled; unverified/recycled pids are skipped, never killed.
+- `clean [--yes]` (2.1.0): dry-run by default; `--yes` deletes retention-expired `3_responded/`/`4_failed/`, dead runner files, stale `*.tmp` leftovers and retires orphan runners. NEVER touches `inbox-held/`, `processing/held/`, `0_exception/`, `1_pending/` or `2_processing/`.
 - Held payloads: re-submit verbatim only when under 30 minutes old; 30 minutes to 24h leave alone; over 24h delete (per the supervisor rule, section 7).
 - A pinned voice message `<pinned-message-id>` is pinned by the owner's explicit decision (voice, 05/12): **do not auto-recover / submit / upload** this message.
 - Successful relay work stays **silent in the main chat**. Report to the main chat only on: submit errors, held inbox, or infrastructure incidents.

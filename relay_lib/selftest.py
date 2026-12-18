@@ -103,7 +103,7 @@ def self_test():
     """Local acceptance suite: no network, no token. Returns (results, ok)."""
     from relay_lib.commands import _submit_stopped_result, build_command_payload, failed_payload, validate_params  # lazy: avoid import cycle
     from relay_lib.http import _patch_engine, do_claim, resolve_submit_headers  # lazy: avoid import cycle
-    from relay_lib.runner import _runner_file, _set_inbox_dir, _wait_for_work_running, cleanup_after_submit, collect_batch, create_runner, delete_runner, is_runner_alive, is_runner_busy_phantom, is_runner_idle_phantom, is_runner_wedged, list_runners, live_runners, note_submit_done, production_reuse_decision, production_update, prune_retention, read_runner, recover_message, recover_scan, report_progress, retire_busy_phantoms, retire_idle_phantoms, save_held_payload, set_runner_state, stuck_scan, touch_runner_heartbeat, wake_decision  # lazy: avoid import cycle
+    from relay_lib.runner import _runner_file, clean_relay, kill_workers, _set_inbox_dir, _wait_for_work_running, cleanup_after_submit, collect_batch, create_runner, delete_runner, is_runner_alive, is_runner_busy_phantom, is_runner_idle_phantom, is_runner_wedged, list_runners, live_runners, note_submit_done, production_reuse_decision, production_update, prune_retention, read_runner, recover_message, recover_scan, report_progress, retire_busy_phantoms, retire_idle_phantoms, save_held_payload, set_runner_state, stuck_scan, touch_runner_heartbeat, wake_decision  # lazy: avoid import cycle
     from relay_lib.supervisor import build_version_text, compute_usage, supervisor_check  # lazy: avoid import cycle
     from relay_lib.ws import _ws_on_bell  # lazy: avoid import cycle
     FEATURES = _cfg.FEATURES  # refresh from config at call time
@@ -1272,5 +1272,94 @@ def self_test():
         results["invalid-params-detail"] = {"ok": ok, "detail": f"video={ok1} default={ok1b} command={ok2} err={err!r} err2={err2!r}"}
     except Exception as e:
         results["invalid-params-detail"] = {"ok": False, "detail": str(e)}
+    # 26. kill/clean (2.1.0): kill signals only cmdline-verified relay
+    # pids (a recycled/unrelated pid is skipped, never killed); clean
+    # is dry-run by default, --yes deletes only retention-expired
+    # responded/failed + dead runners, never inbox-held/0/1/2.
+    try:
+        import uuid
+        g = _shared_globals()
+        saved = {k: g[k] for k in ("INBOX_DIR", "WORK_DIR", "PROCESSING_HELD_DIR",
+                                   "HELD_DIR", "RUNNER_SESSION_FILE",
+                                   "HEARTBEAT_FILE", "TURN_COUNT_FILE")}
+        tmp = Path(tempfile.mkdtemp())
+        _set_inbox_dir(tmp / "inbox")
+        g["WORK_DIR"] = tmp / "work"
+        g["PROCESSING_HELD_DIR"] = tmp / "processing" / "held"
+        g["HELD_DIR"] = tmp / "inbox-held"
+        g["RUNNER_SESSION_FILE"] = tmp / "work" / "runner-session.txt"
+        g["HEARTBEAT_FILE"] = tmp / "work" / "worker-alive.txt"
+        g["TURN_COUNT_FILE"] = tmp / "work" / "turn-count.txt"
+        g["INBOX_DIR"].mkdir(parents=True)
+        g["HELD_DIR"].mkdir(parents=True)
+        procs = []
+        try:
+            os.environ["RELAY_NO_AUTO_HEARTBEAT"] = "1"
+            rid = str(uuid.uuid4())
+            create_runner(rid)
+            fake = subprocess.Popen(["sleep", "30"])
+            real = subprocess.Popen(
+                ["bash", "-c",
+                 f'exec -a "relay.py heartbeat {rid}" sleep 30'])
+            procs = [fake, real]
+            time.sleep(0.3)
+            rec = read_runner(rid)
+            rec["heartbeat_pid"] = real.pid
+            rec["stay_on_pid"] = fake.pid
+            _write_json_atomic(_runner_file(rid), rec)
+            dry = kill_workers(runner_id=rid, dry_run=True)
+            ok_dry = (dry["signalled_count"] == 1
+                      and real.poll() is None and fake.poll() is None)
+            out = kill_workers(runner_id=rid)
+            real.wait(timeout=5)
+            ok_kill = (out["signalled_count"] == 1
+                       and real.poll() is not None
+                       and fake.poll() is None
+                       and read_runner(rid)["state"] == "done")
+            ok_missing = kill_workers(runner_id=str(uuid.uuid4()))["ok"] is False
+            # clean: old responded + old exception + held payload
+            def mk(folder, age_days):
+                mid = str(uuid.uuid4())
+                d = g["INBOX_DIR"] / folder
+                d.mkdir(parents=True, exist_ok=True)
+                f = d / f"{mid}.json"
+                f.write_text("{}", encoding="utf-8")
+                ts = time.time() - age_days * 86400
+                os.utime(f, (ts, ts))
+                return mid, f
+            old_resp, f_resp = mk(FOLDER_RESPONDED, 8)
+            _old_exc, f_exc = mk(FOLDER_EXCEPTION, 30)
+            held = g["HELD_DIR"] / "held.json"
+            held.write_text("{}", encoding="utf-8")
+            ts = time.time() - 30 * 86400
+            os.utime(held, (ts, ts))
+            dead = str(uuid.uuid4())
+            create_runner(dead)
+            rec = read_runner(dead)
+            rec["last_heartbeat"] = (datetime.now(timezone.utc)
+                                     - timedelta(hours=25)).isoformat()
+            _write_json_atomic(_runner_file(dead), rec)
+            rep = clean_relay(dry_run=True)
+            ok_clean_dry = (rep["counts"]["expired_messages"] == 1
+                            and rep["counts"]["dead_runners"] == 1
+                            and f_resp.is_file()
+                            and read_runner(dead) is not None)
+            rep2 = clean_relay(dry_run=False)
+            ok_clean_yes = (not f_resp.is_file() and f_exc.is_file()
+                            and held.is_file()
+                            and read_runner(dead) is None)
+            ok = ok_dry and ok_kill and ok_missing and ok_clean_dry and ok_clean_yes
+            results["kill-clean"] = {"ok": ok, "detail":
+                f"dry={ok_dry} kill={ok_kill} missing={ok_missing} "
+                f"clean-dry={ok_clean_dry} clean-yes={ok_clean_yes}"}
+        finally:
+            os.environ.pop("RELAY_NO_AUTO_HEARTBEAT", None)
+            for pr in procs:
+                if pr.poll() is None:
+                    pr.kill()
+            g.update(saved)
+            shutil.rmtree(tmp, ignore_errors=True)
+    except Exception as e:
+        results["kill-clean"] = {"ok": False, "detail": str(e)}
     return results, all(v["ok"] for v in results.values())
 

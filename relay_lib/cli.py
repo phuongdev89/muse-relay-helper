@@ -96,6 +96,12 @@ def main():
     rp.add_argument("--note", default=None)
     rp.add_argument("--processing", default=None)
     sub.add_parser("prune-retention")
+    kl = sub.add_parser("kill")
+    kl.add_argument("--runner-id", default=None)
+    kl.add_argument("--dry-run", action="store_true")
+    kl.add_argument("--force", action="store_true")
+    cn = sub.add_parser("clean")
+    cn.add_argument("--yes", action="store_true")
     lc = sub.add_parser("locate")
     lc.add_argument("--message-id", required=True)
     sub.add_parser("wake-decision")
@@ -249,6 +255,15 @@ def main():
         return 0
     if a.cmd == "prune-retention":
         print(json.dumps(prune_retention(), ensure_ascii=False))
+        return 0
+    if a.cmd == "kill":
+        out = kill_workers(runner_id=a.runner_id, dry_run=a.dry_run,
+                           force=a.force)
+        print(json.dumps(out, ensure_ascii=False))
+        return 0 if out.get("ok") else 1
+    if a.cmd == "clean":
+        print(json.dumps(clean_relay(dry_run=not a.yes),
+                         ensure_ascii=False))
         return 0
     if a.cmd == "locate":
         print(json.dumps(locate_message(a.message_id), ensure_ascii=False))

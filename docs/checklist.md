@@ -49,7 +49,7 @@ If any part is missing or unverified, state exactly what is missing and report i
 - [ ] Patches apply only when the owner allows it and the Ed25519 signature is valid; seq <= 8 is rejected; the next signed patch needs `version_seq >= 9`; snapshot / rollback and nonce / seq anti-reuse pass.
 - [ ] Burst tests for plain chat and for each resource-creating action follow the instructions; group rules allow at most one @Name, forbid @all, and history is context only; `safety_check_failed` and `out_of_scope` follow the contract.
 - [ ] The owner sends one real message from the dashboard: 1_pending -> 2_processing -> 3_responded happens exactly once, with one result, with the `message_id` and the real claim/submit times as evidence.
-- [ ] The appropriate tests in the repo have been run, and tests have been added for the adjusted parts; self-test is 28/28, with the self-test, pipeline, busy-phantom, ping-status, and wait-heartbeat groups checked as actually run in the repo.
+- [ ] The appropriate tests in the repo have been run, and tests have been added for the adjusted parts; self-test is 29/29, with the self-test, pipeline, busy-phantom, ping-status, and wait-heartbeat groups checked as actually run in the repo.
 - [ ] After the checklist passes, enable the listener, the 5 hooks, and both scheduled tasks; confirm enabled / Asia/Saigon / next run for each task. Check liveness while the web chat is closed with a test message sent by the owner, recording the real claim time.
 
 ## Report
